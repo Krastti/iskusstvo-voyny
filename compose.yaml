@@ -1,0 +1,21 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      SQLITE_PATH: /data/game.sqlite3
+    volumes:
+      - game-data:/data
+  web:
+    build: ./frontend
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:8080"
+  ollama:
+    image: ollama/ollama:latest
+    profiles: [ollama]
+    volumes:
+      - model-data:/root/.ollama
+volumes:
+  game-data:
+  model-data:
