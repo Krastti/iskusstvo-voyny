@@ -1,0 +1,247 @@
+"""Two-phase movement and contacts, resolved from one common position snapshot."""
+
+from collections import defaultdict
+
+from .balance import BUILDINGS, PRODUCTS
+from .economy import service
+from .terrain import ADJ, BITS, around, disk, dist, route, square_distance
+
+
+def magnitude(actor, target, teams):
+    strength = PRODUCTS[actor.kind].force
+    buffs = teams[actor.side].upgrades
+    if actor.kind == "medic":
+        return strength
+    if actor.kind == "hq":
+        strength += 3 * ("fortify" in buffs)
+    else:
+        strength += 2 * ("power" in buffs)
+    if target.unit and "armor" in teams[target.side].upgrades:
+        strength -= 1
+    if actor.kind == "heavy" and target.kind in (*BUILDINGS, "guard"):
+        strength += 7
+    if actor.kind == "runner" and target.kind in ("medic", "scout"):
+        strength += 4
+    if actor.kind == "guard" and target.kind == "runner":
+        strength += 5
+    return -max(1, strength)
+
+
+def contacts(game):
+    """No mutation of health or removal until every intended contact is known."""
+    roster = [game.own(0), game.own(1)]
+    areas = [0, 0]
+    hurt = [0, 0]
+    for side, group in enumerate(roster):
+        for u in group:
+            areas[side] |= BITS[u.pos]
+            if u.unit and u.hp < u.max_hp:
+                hurt[side] |= BITS[u.pos]
+    changes = defaultdict(int)
+    engaged = set()
+    for side, group in enumerate(roster):
+        for actor in group:
+            rules = PRODUCTS[actor.kind]
+            if not rules.force or actor.remaining:
+                continue
+            action = actor.order.get("action")
+            if action == "move":
+                continue
+            support = actor.kind == "medic"
+            mask = hurt[side] if support else areas[1 - side]
+            nearby = disk(actor.pos, rules.reach) & game.eyes[side] & mask
+            if not nearby:
+                continue
+            if action == "focus" and not support:
+                chosen = game.objects.get(actor.order["target"])
+                if chosen is None or not nearby & BITS[chosen.pos]:
+                    continue
+            else:
+                candidates = [
+                    u
+                    for u in roster[side if support else 1 - side]
+                    if u.id != actor.id and BITS[u.pos] & nearby
+                ]
+                if not candidates:
+                    continue
+                chosen = min(
+                    candidates,
+                    key=lambda u: (
+                        0 if support or u.fighter else 1 if u.kind == "hq" else 2,
+                        u.hp,
+                        square_distance(actor.pos, u.pos),
+                        u.id,
+                    ),
+                )
+            if not support:
+                engaged.add(actor.id)
+            if actor.ready > game.tick:
+                continue
+            changes[chosen.id] += magnitude(actor, chosen, game.teams)
+            actor.ready = game.tick + round(rules.cooldown * game.hz)
+            actor.last_hit, actor.hit_pos = game.tick, chosen.pos
+    return engaged, changes
+
+
+def resolve_contacts(game, changes):
+    for identifier, change in changes.items():
+        target = game.objects[identifier]
+        if target.kind == "hq" and change < 0 and game.tick >= game.alerts[target.side]:
+            game.notice(target.side, "Тревога: штаб теряет прочность", target.pos)
+            game.alerts[target.side] = game.tick + 15 * game.hz
+        target.hp = min(target.max_hp, target.hp + change)
+    for identifier in list(changes):
+        target = game.objects[identifier]
+        if target.hp > 0:
+            continue
+        if target.unit:
+            game.teams[target.side].stats["lost"] += 1
+        game.notice(target.side, "Потеря: " + PRODUCTS[target.kind].label, target.pos)
+        game.remove(target)
+
+
+def fail(game, unit):
+    game.stops += 1
+    game.notice(unit.side, "Путь закрыт. Приказ отменён", unit.pos)
+    order = unit.order
+    if order.get("action") == "gather":
+        memory = game.teams[unit.side].memory
+        memory.setdefault("blocked", {})[str(order["target"])] = game.tick + 90 * game.hz
+    unit.finish()
+
+
+def destination(game, u):
+    """Return (cell, stop_adjacent) or None; service continues while standing still."""
+    order = u.order
+    action = order.get("action")
+    if not action or action == "hold":
+        return
+    if action in ("build", "gather", "deliver", "repair"):
+        target = service(game, u)
+        if target is not None:
+            return target, True
+        return
+    if action == "focus":
+        target = game.objects.get(order.get("target"))
+        if target and game.eyes[u.side] & BITS[target.pos]:
+            order["pos"] = target.pos
+            return target.pos, True
+        # A disappearing target is not tracked through fog.
+        order["action"] = "advance"
+        order.pop("target", None)
+    if u.pos == order["pos"]:
+        if action == "patrol" and order["home"] != order["pos"]:
+            order["pos"], order["home"] = order["home"], order["pos"]
+        else:
+            u.finish()
+            return
+    return order["pos"], False
+
+
+def adjust_endpoint(unit, occupied, solids):
+    """If the last formation rank closes a ring, use the nearest reachable free slot."""
+    order = unit.order
+    if order["action"] not in ("move", "advance", "patrol") or "adjusted" in order:
+        return False
+    dest = order["pos"]
+    if dist(unit.pos, dest) > 7:
+        return False
+    reserved = {other.order.get("pos") for other in occupied.values()}
+    walls = solids | occupied.keys()
+    for q in sorted(around(dest, 5), key=lambda p: (dist(p, dest), dist(unit.pos, p), p)):
+        if q in reserved or q in walls:
+            continue
+        path = route(unit.pos, q, walls)
+        if path:
+            order["pos"] = unit.path_goal = q
+            order["adjusted"] = True
+            unit.path = path
+            unit.retry = 0
+            return True
+    if dist(unit.pos, dest) <= 5:
+        unit.finish()  # already inside a dense formation, no progress to be gained
+        return True
+    return False
+
+
+def movement(game, engaged):
+    occupied = {u.pos: u for u in game.objects.values() if u.unit}
+    solids = game.blocks
+    wishes = {}
+    waiting = {}
+    for u in occupied.values():
+        if not u.order or u.id in engaged:
+            continue
+        result = destination(game, u)
+        if result is None or u.move_at > game.tick:
+            continue
+        dest, adjacent = result
+        if dest in solids and not adjacent:
+            # The cell may have changed after exploration or a queued order.
+            adjacent = True
+        if adjacent and dest in ADJ[u.pos]:
+            if u.order.get("action") in ("move", "patrol", "advance"):
+                u.finish()
+            continue
+        if not u.path or u.path_goal != dest or u.path[0] in solids or u.retry:
+            busy = occupied.keys() - {u.pos}
+            walls = solids
+            if u.retry:
+                avoid = {
+                    p for p in busy if not occupied[p].order or occupied[p].order.get("action") == "hold"
+                }
+                walls = solids | avoid
+                if dest in avoid and not adjacent:
+                    adjacent = True
+                if u.retry >= 2:
+                    walls = walls | (busy & set(ADJ[u.pos]))
+            path = route(u.pos, dest, walls, adjacent, busy)
+            if not path and walls is not solids:
+                path = route(u.pos, dest, solids, adjacent, busy)
+            if path is None:
+                fail(game, u)
+                continue
+            if not path:
+                if not adjacent or u.order["action"] in ("move", "advance", "patrol"):
+                    u.finish()
+                continue
+            u.path, u.path_goal = path, dest
+        waiting[u.id] = u
+        new = u.path[0]
+        other = wishes.get(new)
+        # Longest wait wins. Seeded rotation breaks ties across sides.
+        if other is None or (u.retry, (u.id + game.rng) % 4093) > (
+            other.retry,
+            (other.id + game.rng) % 4093,
+        ):
+            wishes[new] = u
+
+    # A chain ending at an empty tile and a closed rotation (including a swap)
+    # are safe. A chain ending at a stationary unit must wait as a whole.
+    movers = {u.id: p for p, u in wishes.items()}
+    for uid in list(movers):
+        seen = set()
+        at = uid
+        while at in movers and at not in seen:
+            seen.add(at)
+            next_unit = occupied.get(movers[at])
+            if not next_unit:
+                break
+            at = next_unit.id
+        if at not in movers:
+            for blocked in seen:
+                movers.pop(blocked, None)
+    for uid, u in waiting.items():
+        if uid not in movers:
+            u.retry += 1
+            if u.retry >= 8 and adjust_endpoint(u, occupied, solids):
+                continue
+            # A large formation can take much longer than one stride to pass a gate.
+            traffic = sum(bool(o.order) and o.side == u.side for o in occupied.values())
+            if u.retry >= min(100, 12 + traffic):
+                fail(game, u)
+            u.move_at = game.tick + max(1, game.hz // 2)
+            continue
+        u.retry = 0
+        u.pos = u.path.pop(0)
+        u.move_at = game.tick + max(1, round(PRODUCTS[u.kind].stride * game.hz))

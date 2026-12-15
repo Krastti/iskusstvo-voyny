@@ -1,12 +1,15 @@
 <!doctype html>
 <html lang="ru">
-<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Искусство войны · проверка среды</title></head>
-<body>
-  <h1>Искусство войны</h1>
-  <p>Проверка среды разработки. Матч ещё не реализован.</p>
-  <p>API: <span id="api">проверяю…</span>. WebSocket: <span id="ws">проверяю…</span>.</p>
-  <p id="webgl">WebGL 2: проверяю…</p>
-  <div id="scene"></div>
-  <script type="module" src="/src/main.ts"></script>
-</body>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#111a1d" />
+    <title>Искусство войны</title>
+  </head>
+  <body>
+    <main id="app"></main>
+    <div id="toast" role="status" hidden></div>
+    <dialog id="dialog"></dialog>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
 </html>

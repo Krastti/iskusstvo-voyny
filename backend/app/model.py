@@ -1,0 +1,275 @@
+"""Game data and the two public views. Neither the browser nor an AI gets the world."""
+
+from dataclasses import dataclass, field
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from .balance import (
+    DEPOSITS,
+    INITIAL,
+    MAX_POP,
+    NAMES,
+    ORDERS,
+    PRODUCTS,
+    SIZE,
+    SUPPLY,
+    UNITS,
+)
+from .terrain import BITS, COUNT, disk, point
+
+
+class Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class Options(Strict):
+    mode: Literal["play", "watch"] = "play"
+    map: Literal["valley", "islands", "ridge"] = "valley"
+    seed: int = Field(default=1, ge=0, lt=2**31)
+    difficulty: Literal["easy", "normal", "hard"] = "normal"
+    opponent: Literal["spark", "bastion"] = "spark"
+    hz: int = Field(default=10, ge=10, le=20)
+    scenario: int | None = Field(default=None, ge=1, le=6)
+
+    @model_validator(mode="after")
+    def check_position(self):
+        if self.scenario and self.mode != "watch":
+            raise ValueError("Контрольные позиции доступны только при наблюдении")
+        if self.scenario:
+            self.opponent = "spark" if self.scenario in (2, 5, 6) else "bastion"
+            self.map = "valley"
+        return self
+
+
+class Command(Strict):
+    action: Literal[
+        "move",
+        "advance",
+        "patrol",
+        "stop",
+        "hold",
+        "interact",
+        "build",
+        "train",
+        "research",
+        "cancel",
+        "rally",
+    ]
+    ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=MAX_POP)
+    at: list[Annotated[int, Field(ge=0, lt=SIZE)]] | None = Field(default=None, min_length=2, max_length=2)
+    target: int | None = Field(default=None, gt=0)
+    product: str | None = Field(default=None, max_length=25)
+    append: bool = False
+    index: int | None = Field(default=None, ge=0)
+
+    @model_validator(mode="after")
+    def check_shape(self):
+        if len(set(self.ids)) != len(self.ids):
+            raise ValueError("Повтор объекта")
+        if self.action in ("move", "advance", "patrol", "rally", "build") and self.at is None:
+            raise ValueError("Нужна точка")
+        if self.action in ("build", "train", "research") and self.product not in PRODUCTS:
+            raise ValueError("Нужен тип")
+        if self.action == "interact" and self.target is None:
+            raise ValueError("Нужна цель")
+        return self
+
+
+@dataclass
+class Entity:
+    id: int
+    kind: str
+    side: int
+    pos: int
+    hp: int
+    max_hp: int
+    remaining: int = 0  # construction ticks
+    rally: int | None = None
+    queue: list[dict] = field(default_factory=list)
+    order: dict = field(default_factory=dict)
+    pending: list[dict] = field(default_factory=list)
+    cargo: dict = field(default_factory=dict)
+    path: list[int] = field(default_factory=list)
+    path_goal: int | None = None
+    move_at: int = 0
+    retry: int = 0
+    work: int = 0
+    ready: int = 0
+    last_hit: int = -100
+    hit_pos: int | None = None
+
+    @property
+    def unit(self):
+        return self.kind in UNITS
+
+    @property
+    def fighter(self):
+        return self.unit and self.kind != "worker"
+
+    def assign(self, order, append=False):
+        if append and self.order:
+            self.pending.append(order)
+            return
+        if not append:
+            self.pending.clear()
+        self.order = order
+        self.work = self.retry = 0
+        self.path.clear()
+        self.path_goal = None
+
+    def finish(self):
+        next_order = self.pending.pop(0) if self.pending else {}
+        self.order = {}
+        self.assign(next_order, append=True)
+
+    def show(self, hz: int, tick: int, eyes: int | None, private: bool) -> dict:
+        progress = 1 - self.remaining / (PRODUCTS[self.kind].seconds * hz) if self.remaining else 1
+        data = dict(
+            id=self.id,
+            kind=self.kind,
+            side=self.side,
+            pos=list(point(self.pos)),
+            hp=self.hp,
+            maxHp=self.max_hp,
+            progress=round(progress, 4),
+            queue=[],
+            order="",
+        )
+        if private and self.side >= 0:
+            action = self.order.get("action")
+            data["order"] = (
+                "Доставка" if self.cargo and action == "gather" else ORDERS.get(action, "Свободен")
+            )
+            data["waiting"] = len(self.pending)
+            for item in self.queue:
+                part = 1 - item["remaining"] / (PRODUCTS[item["product"]].seconds * hz)
+                data["queue"].append(dict(product=item["product"], progress=round(part, 4)))
+            if self.rally is not None:
+                data["rally"] = list(point(self.rally))
+            if self.cargo:
+                data["cargo"] = self.cargo.copy()
+            if "pos" in self.order:
+                data["destination"] = list(point(self.order["pos"]))
+        if (
+            self.hit_pos is not None
+            and tick - self.last_hit <= hz * 0.35
+            and (eyes is None or BITS[self.hit_pos] & eyes)
+        ):
+            data["hit"] = list(point(self.hit_pos))
+        return data
+
+
+@dataclass
+class Team:
+    profile: str
+    ore: int = INITIAL[0]
+    crystal: int = INITIAL[1]
+    upgrades: list[str] = field(default_factory=list)
+    explored: int = 0
+    nodes: dict[str, int] = field(default_factory=dict)
+    deliveries: list[list[int]] = field(default_factory=list)
+    stats: dict = field(default_factory=lambda: dict(ore=0, crystal=0, produced=0, lost=0, buildings=0))
+    goal: str = ""
+    reason: str = ""
+    memory: dict = field(default_factory=dict)
+
+    def capacity(self, own):
+        used = cap = 0
+        for obj in own:
+            used += PRODUCTS[obj.kind].pop
+            if not obj.remaining:
+                cap += SUPPLY.get(obj.kind, 0)
+            for item in obj.queue:
+                used += PRODUCTS[item["product"]].pop
+        return used, min(MAX_POP, cap)
+
+    def show(self, own, tick, hz):
+        pop, cap = self.capacity(own)
+        idle = [u.id for u in own if u.kind == "worker" and not u.order]
+        income = [sum(x[i] for x in self.deliveries if x[0] > tick - 60 * hz) for i in [1, 2]]
+        return dict(
+            name=NAMES[self.profile],
+            ore=self.ore,
+            crystal=self.crystal,
+            income=income,
+            pop=pop,
+            cap=cap,
+            idle=idle,
+            upgrades=self.upgrades.copy(),
+            goal=self.goal,
+            reason=self.reason,
+            stats=dict(self.stats, score=self.score(own)),
+        )
+
+    def score(self, own):
+        value = sum(
+            (PRODUCTS[u.kind].ore + PRODUCTS[u.kind].crystal) * u.hp // u.max_hp
+            for u in own
+            if not u.remaining
+        )
+        return value + (self.stats["ore"] + self.stats["crystal"]) // 10
+
+
+def vision(objects):
+    masks = [0, 0]
+    for obj in objects:
+        if obj.side >= 0:
+            masks[obj.side] |= disk(obj.pos, 2 if obj.remaining else PRODUCTS[obj.kind].sight)
+    return masks
+
+
+def fog(explored: int, visible: int):
+    # Least-significant bit corresponds to the north-west corner.
+    known = f"{explored:0{COUNT}b}"[::-1]
+    seen = f"{visible:0{COUNT}b}"[::-1]
+    return "".join("2" if b == "1" else a for a, b in zip(known, seen))
+
+
+def public_world(game, side: int | None):
+    eyes = game.eyes[side] if side is not None else None
+    teams = [None, None]
+    for s, team in enumerate(game.teams):
+        if side is None or side == s or game.result:
+            teams[s] = team.show(game.own(s), game.tick, game.hz)
+    entities = []
+    for obj in game.objects.values():
+        if eyes is not None and not (eyes & BITS[obj.pos]):
+            if obj.kind not in DEPOSITS or str(obj.id) not in game.teams[side].nodes:
+                continue
+            # A remembered source is a last known observation, not a sensor.
+            data = obj.show(game.hz, game.tick, eyes, False)
+            data["hp"] = game.teams[side].nodes[str(obj.id)]
+        else:
+            data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side)
+        entities.append(data)
+    plane = "2" * COUNT if eyes is None else fog(game.teams[side].explored, eyes)
+    events = []
+    for entry in reversed(game.events):
+        if side is None or entry["side"] in (side, -1):
+            notice = {k: v for k, v in entry.items() if k != "side"}
+            notice["id"] = entry["serial"][side] if side is not None else entry["id"]
+            notice.pop("serial")
+            events.append(notice)
+            if len(events) == 30:
+                if side is None:
+                    # Keep older plan changes in observer history, never in the play feed.
+                    for old in reversed(game.events[: entry["id"] - 1]):
+                        if " · Utility AI · " in old["text"]:
+                            events.append({k: v for k, v in old.items() if k not in ("side", "serial")})
+                break
+    return dict(
+        type="state",
+        tick=game.tick,
+        hz=game.hz,
+        options=game.options.model_dump(exclude_none=True),
+        limit=game.limit,
+        speed=game.speed,
+        paused=game.paused,
+        result=game.result,
+        walls=sorted(game.board.walls),
+        entities=entities,
+        fog=plane,
+        teams=teams,
+        events=events[::-1],
+    )

@@ -1,0 +1,41 @@
+export const menu = `
+<section class="menu">
+<svg class="landscape" viewBox="0 0 1366 768" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="sky" x2="0" y2="1"><stop stop-color="#102023"/><stop offset="1" stop-color="#698984"/></linearGradient>
+<linearGradient id="sundisk" x2="0" y2="1"><stop stop-color="#ffd38d"/><stop offset="1" stop-color="#e48a59"/></linearGradient>
+<pattern id="grid" width="72" height="42" patternUnits="userSpaceOnUse"><path d="M0 21 36 0 72 21 36 42Z" fill="none" stroke="#adf5be" stroke-opacity=".14"/></pattern>
+</defs>
+<path fill="url(#sky)" d="M0 0h1366v768H0z"/>
+<circle cx="1051" cy="254" r="151" fill="none" stroke="#ffe0a2" stroke-opacity=".35"/>
+<circle cx="1051" cy="254" r="127" fill="url(#sundisk)"/>
+<path d="M0 380 147 338 193 355 260 316 369 341 480 283 541 300 651 238 744 270 799 300 860 290 903 315 950 296 997 333 1070 309 1147 332 1258 297 1366 331V768H0z" fill="#466a6e"/>
+<path d="M0 500 171 441 255 463 344 417 449 460 615 352 656 374 740 338 823 395 913 351 996 399 1047 369 1163 420 1257 379 1366 440V768H0z" fill="#254749"/>
+<path d="m477 581 235-137 205 119 89-51 108 62 205-119 47 27v286H477z" fill="#152e31"/>
+<path d="m521 557 204-118 174 101 179-103 140 81-321 185-158-92-118 68z" fill="#45675c"/>
+<path d="m521 557 100 122 118-68 158 92 321-185v68L897 768 739 677l-118 68-100-61z" fill="#253b3c"/>
+<path d="m521 557 204-118 174 101 179-103 140 81-321 185-158-92-118 68z" fill="url(#grid)"/>
+<g transform="translate(811 403)"><path d="m-72 80 72-42 85 48-72 42z" fill="#345950"/><path d="M-39-79 0-102l39 23L0-56z" fill="#b5dac2"/><path d="M-39-79 0-56V92l-39-22z" fill="#4a8f83"/><path d="m0-56 39-23V69L0 92z" fill="#286960"/><path d="m-30-49 14 8v22l-14-8zM-30-13l14 8v22l-14-8z" fill="#78fbd3"/><path d="M0-102v-36" stroke="#c3ffe9" stroke-width="2"/></g>
+<g transform="translate(1107 444)"><path d="m-32-53 34-19 38 22-35 21z" fill="#dbb190"/><path d="m-32-53 37 24V91l-37-22z" fill="#a16b56"/><path d="m5-29 35-21V71L5 91z" fill="#633e3b"/><path d="m-23-29 13 8v25l-13-8zM-23 13l13 8v25l-13-8z" fill="#ffb57d"/></g>
+<g fill="#c6a9ff"><path d="m909 627 12-36 18 23-11 20zM951 625l13-27 4 25-8 9z"/></g>
+</svg>
+<header class="brand"><span class="emblem">◈</span> ИСКУССТВО ВОЙНЫ <span class="brand-detail">ЛОКАЛЬНАЯ СТРАТЕГИЯ</span></header>
+<div class="menu-content"><p class="eyebrow"><span></span> ПОЛЕВОЙ ТЕРМИНАЛ / 01</p><h1>Искусство<br>войны<span class="accent">.</span></h1>
+<p class="intro">Разведайте местность, наладьте добычу<br>и лишите соперника последнего штаба.</p>
+<nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b><span aria-hidden="true">→</span></button><button data-ui="continue"><b>Продолжить</b><span aria-hidden="true">↻</span></button><button data-ui="load"><b>Загрузить</b><span aria-hidden="true">⌘</span></button><button data-ui="watch"><b>Наблюдать матч ИИ</b><span aria-hidden="true">◎</span></button>
+<div class="utility"><button data-ui="settings">Настройки</button><button data-ui="help">Как играть</button></div></nav></div>
+<footer class="menu-footer"><span id="status"></span><a href="/?diagnostics">Диагностика →</a></footer>
+<aside class="landscape-label"><span>■</span> СЕКТОР 64 × 64</aside></section>`;
+
+export const game = `
+<section class="game">
+<header class="topbar"><button class="game-brand" data-ui="leave" title="В главное меню">◈ <span>ИСКУССТВО ВОЙНЫ</span></button><div id="economy"></div><div class="game-controls"><button id="pause" data-ui="pause" title="Пауза · Пробел"></button><label class="sr" for="speed">Скорость</label><select id="speed" title="Скорость симуляции"><option value="0.5">0,5×</option><option value="1">1×</option><option value="2">2×</option></select><button data-ui="gameMenu" title="Меню матча">Меню</button></div></header>
+<section class="field" id="field"><canvas id="battle" aria-label="Поле матча"></canvas><div id="selection" hidden></div><div class="field-info"><div id="fieldInfo"></div><div id="observer"></div></div><div class="guide" id="guide"></div><small id="cursorCell" class="cursor-cell"></small><aside class="events"><p class="eyebrow">ЖУРНАЛ</p><div id="events"></div></aside></section>
+<footer class="hud"><section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="Нажмите, чтобы перенести камеру"></canvas></section>
+<section class="info-panel"><p class="eyebrow">ВЫБРАНО</p><div id="inspect"></div></section>
+<section class="orders-panel"><p class="eyebrow">ПРИКАЗЫ <button data-ui="help">Управление</button></p><div id="orders"></div></section></footer></section>`;
+
+export const help = `<h2>Как играть</h2><p>Побеждает сторона, лишившая соперника всех штабов. Если обе стороны теряют последний штаб одновременно, объявляется ничья.</p>
+<p><b>Лимит обычного матча: 30 минут.</b> Если остались штабы обеих сторон, сравниваются очки: стоимость уцелевших отрядов и завершённых зданий с учётом доли оставшегося здоровья, плюс 10% добытых ресурсов. Равный счёт означает ничью.</p>
+<p>Выберите рабочего и нажмите ПКМ по золотой руде или фиолетовому кристаллу, чтобы начать добычу. Рабочий сам доставит ресурсы и вернётся. Для ремонта нажмите ПКМ по повреждённому союзному зданию: рабочий восстанавливает до 8 здоровья в секунду за 1 руду.</p>
+<ul><li><b>Камера:</b> WASD, края поля, колесо мыши и мини-карта.</li><li><b>Выбор:</b> ЛКМ или рамка; Shift добавляет; двойной клик выбирает видимые отряды того же типа.</li><li><b>Группы:</b> Ctrl + 1…9 запоминает выбор (если браузер перехватывает сочетание, используйте Shift + 1…9). Цифра вызывает группу; повторное нажатие переносит камеру.</li><li><b>ПКМ:</b> приказ по цели; для штаба и мастерской на земле задаёт точку сбора. Shift добавляет приказ в очередь.</li><li><b>F</b> выбирает движение с атакой, <b>P</b> патруль, <b>Q</b> остановку, <b>H</b> удержание позиции; <b>I</b> выбирает простаивающего рабочего.</li><li><b>Пробел:</b> пауза. <b>Esc:</b> отмена выбора приказа или открытие меню матча.</li></ul>`;
