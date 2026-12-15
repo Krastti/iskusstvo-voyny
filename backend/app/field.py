@@ -4,7 +4,7 @@ from collections import defaultdict
 
 from .balance import BUILDINGS, PRODUCTS
 from .economy import service
-from .terrain import ADJ, BITS, around, disk, dist, route, square_distance
+from .grid import bit
 
 
 def magnitude(actor, target, teams):
@@ -29,17 +29,22 @@ def magnitude(actor, target, teams):
 
 def contacts(game):
     """No mutation of health or removal until every intended contact is known."""
-    roster = [game.own(0), game.own(1)]
-    areas = [0, 0]
-    hurt = [0, 0]
+    roster = [game.own(s) for s in range(len(game.teams))]
+    areas = [0] * len(roster)
+    hurt = [0] * len(roster)
     for side, group in enumerate(roster):
         for u in group:
-            areas[side] |= BITS[u.pos]
+            areas[side] |= bit(u.pos)
             if u.unit and u.hp < u.max_hp:
-                hurt[side] |= BITS[u.pos]
+                hurt[side] |= bit(u.pos)
     changes = defaultdict(int)
     engaged = set()
     for side, group in enumerate(roster):
+        enemies = [s for s, a in enumerate(game.alliances) if a != game.alliances[side]]
+        hostile = 0
+        for s in enemies:
+            hostile |= areas[s]
+        rivals = [u for s in enemies for u in roster[s]]
         for actor in group:
             rules = PRODUCTS[actor.kind]
             if not rules.force or actor.remaining:
@@ -48,19 +53,17 @@ def contacts(game):
             if action == "move":
                 continue
             support = actor.kind == "medic"
-            mask = hurt[side] if support else areas[1 - side]
-            nearby = disk(actor.pos, rules.reach) & game.eyes[side] & mask
+            mask = hurt[side] if support else hostile
+            nearby = game.geo.disk(actor.pos, rules.reach) & game.eyes[side] & mask
             if not nearby:
                 continue
             if action == "focus" and not support:
                 chosen = game.objects.get(actor.order["target"])
-                if chosen is None or not nearby & BITS[chosen.pos]:
+                if chosen is None or not nearby & bit(chosen.pos):
                     continue
             else:
                 candidates = [
-                    u
-                    for u in roster[side if support else 1 - side]
-                    if u.id != actor.id and BITS[u.pos] & nearby
+                    u for u in (group if support else rivals) if u.id != actor.id and bit(u.pos) & nearby
                 ]
                 if not candidates:
                     continue
@@ -69,7 +72,7 @@ def contacts(game):
                     key=lambda u: (
                         0 if support or u.fighter else 1 if u.kind == "hq" else 2,
                         u.hp,
-                        square_distance(actor.pos, u.pos),
+                        game.geo.square_distance(actor.pos, u.pos),
                         u.id,
                     ),
                 )
@@ -123,7 +126,7 @@ def destination(game, u):
         return
     if action == "focus":
         target = game.objects.get(order.get("target"))
-        if target and game.eyes[u.side] & BITS[target.pos]:
+        if target and game.eyes[u.side] & bit(target.pos):
             order["pos"] = target.pos
             return target.pos, True
         # A disappearing target is not tracked through fog.
@@ -138,27 +141,29 @@ def destination(game, u):
     return order["pos"], False
 
 
-def adjust_endpoint(unit, occupied, solids):
+def adjust_endpoint(game, unit, occupied, solids):
     """If the last formation rank closes a ring, use the nearest reachable free slot."""
     order = unit.order
     if order["action"] not in ("move", "advance", "patrol") or "adjusted" in order:
         return False
     dest = order["pos"]
-    if dist(unit.pos, dest) > 7:
+    if game.geo.dist(unit.pos, dest) > 7:
         return False
     reserved = {other.order.get("pos") for other in occupied.values()}
     walls = solids | occupied.keys()
-    for q in sorted(around(dest, 5), key=lambda p: (dist(p, dest), dist(unit.pos, p), p)):
+    for q in sorted(
+        game.geo.around(dest, 5), key=lambda p: (game.geo.dist(p, dest), game.geo.dist(unit.pos, p), p)
+    ):
         if q in reserved or q in walls:
             continue
-        path = route(unit.pos, q, walls)
+        path = game.geo.route(unit.pos, q, walls)
         if path:
             order["pos"] = unit.path_goal = q
             order["adjusted"] = True
             unit.path = path
             unit.retry = 0
             return True
-    if dist(unit.pos, dest) <= 5:
+    if game.geo.dist(unit.pos, dest) <= 5:
         unit.finish()  # already inside a dense formation, no progress to be gained
         return True
     return False
@@ -179,7 +184,7 @@ def movement(game, engaged):
         if dest in solids and not adjacent:
             # The cell may have changed after exploration or a queued order.
             adjacent = True
-        if adjacent and dest in ADJ[u.pos]:
+        if adjacent and dest in game.geo.adj[u.pos]:
             if u.order.get("action") in ("move", "patrol", "advance"):
                 u.finish()
             continue
@@ -194,10 +199,10 @@ def movement(game, engaged):
                 if dest in avoid and not adjacent:
                     adjacent = True
                 if u.retry >= 2:
-                    walls = walls | (busy & set(ADJ[u.pos]))
-            path = route(u.pos, dest, walls, adjacent, busy)
+                    walls = walls | (busy & set(game.geo.adj[u.pos]))
+            path = game.geo.route(u.pos, dest, walls, adjacent, busy)
             if not path and walls is not solids:
-                path = route(u.pos, dest, solids, adjacent, busy)
+                path = game.geo.route(u.pos, dest, solids, adjacent, busy)
             if path is None:
                 fail(game, u)
                 continue
@@ -234,7 +239,7 @@ def movement(game, engaged):
     for uid, u in waiting.items():
         if uid not in movers:
             u.retry += 1
-            if u.retry >= 8 and adjust_endpoint(u, occupied, solids):
+            if u.retry >= 8 and adjust_endpoint(game, u, occupied, solids):
                 continue
             # A large formation can take much longer than one stride to pass a gate.
             traffic = sum(bool(o.order) and o.side == u.side for o in occupied.values())

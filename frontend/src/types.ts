@@ -6,8 +6,9 @@ export type Building = "hq" | "depot" | "house" | "factory" | "lab";
 export type Upgrade = "fortify" | "tools" | "armor" | "power";
 export type Product = Unit | Building | Upgrade;
 export type Kind = Unit | Building | Resource;
-export type MapName = "valley" | "islands" | "ridge";
-export type Profile = "spark" | "bastion";
+export type MapName = "valley" | "islands" | "ridge" | "frontier";
+export type Profile = "spark" | "bastion" | "kite" | "forge";
+export type Layout = "duel" | "ffa" | "teams";
 export type Difficulty = "easy" | "normal" | "hard";
 export type Order =
   | "move"
@@ -27,6 +28,8 @@ export interface Options {
   mode: "play" | "watch";
   opponent: Profile; // side 1, east; side 0 is human or the opposite AI
   difficulty: Difficulty;
+  layout?: Layout;
+  profiles?: Profile[];
   scenario?: number; // optional A.1 to A.6 (watch only)
   hz?: number; // optional 10..20, defaults to 10
 }
@@ -70,7 +73,7 @@ export interface Rules {
 export interface Entity {
   id: number;
   kind: Kind;
-  side: number; // -1 neutral, 0 left, 1 right
+  side: number; // -1 neutral, 0..3 playable sides
   pos: Point;
   hp: number; // remaining stock for nodes
   maxHp: number;
@@ -107,6 +110,7 @@ export interface Notice {
   id: number;
   tick: number;
   text: string;
+  cue?: "foundation" | "complete";
   pos?: Point;
 }
 export interface State {
@@ -118,12 +122,18 @@ export interface State {
   limit: number; // ticks
   paused: boolean;
   speed: number;
-  walls: number[]; // blocked terrain indices y * 64 + x; all entities occupy one cell
+  size: number;
+  homes: Point[];
+  alliances: number[];
+  eliminated: number[];
+  generator: number;
+  attempt: number;
+  walls: number[]; // blocked terrain indices y * size + x; all entities occupy one cell
   fog: string; // '0' unknown, '1' explored, '2' visible
   entities: Entity[];
-  teams: [Team, Team | null]; // hide side 1 during play
+  teams: (Team | null)[]; // hide other sides during active play
   events: Notice[];
-  result: { winner: number; reason: string } | null; // -1 for draw
+  result: { winner: number; reason: string } | null; // alliance id, -1 draw, -2 FFA surrender
 }
 export interface Save {
   slot: string;

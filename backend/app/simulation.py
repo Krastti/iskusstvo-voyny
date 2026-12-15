@@ -5,17 +5,19 @@ import json
 
 from pydantic import ValidationError
 
-from .balance import FORTRESS_HP, LIMIT, NAMES, PRODUCTS, VERSION
+from .balance import DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS, VERSION
 from .brain import Commander
 from .economy import produce
 from .field import contacts, movement, resolve_contacts
 from .model import Command, Entity, Options, Team, public_world, vision
 from .orders import Refused, execute
-from .terrain import BITS, HOME, cell, generate, mirror, point
+from .frontier import frontier
+from .grid import bit, grid
+from .terrain import HOME, Terrain, cell, generate
 
 
 class Game:
-    def __init__(self, options=None):
+    def __init__(self, options=None, *, board=None):
         self.options = Options.model_validate(options or {})
         self.hz = self.options.hz
         self.tick = 0
@@ -23,25 +25,37 @@ class Game:
         self.speed = 1
         self.result = None
         self.limit = (900 if self.options.scenario else LIMIT) * self.hz
-        self.board = generate(self.options.map, self.options.scenario == 4)
+        self.board = board or (
+            frontier(self.options.seed, self.options.layout)
+            if self.options.map == "frontier"
+            else generate(self.options.map, self.options.scenario == 4)
+        )
+        self.geo = grid(self.board.size)
         self.rng = self.options.seed
         self.events = []
-        self.serial = [0, 0]
+        n = len(self.board.homes)
+        self.alliances = [0, 1, 0, 1] if self.options.layout == "teams" else list(range(n))
+        self.eliminated = []
+        self.serial = [0] * n
         self.log = []
         self.handled = set()
         self.stops = 0
-        self.alerts = [0, 0]
+        self.alerts = [0] * n
         self.objects = {}
         self.blocks = set(self.board.walls)
-        self.next_ids = [1, 2, 3]
+        self.next_ids = list(range(1, n + 2))
         other = "spark" if self.options.opponent == "bastion" else "bastion"
-        self.teams = [Team("human" if self.options.mode == "play" else other), Team(self.options.opponent)]
+        defaults = [other, self.options.opponent, "kite", "forge"]
+        profiles = self.options.profiles or defaults[:n]
+        self.teams = [Team(p) for p in profiles]
+        if self.options.mode == "play":
+            self.teams[0].profile = "human"
         self.start_position()
         self.observe()
 
     def start_position(self):
         scenario = self.options.scenario
-        for s, home in enumerate(HOME):
+        for s, home in enumerate(self.board.homes):
             hq = self.spawn("hq", s, home)
             if scenario:
                 self.teams[s].ore, self.teams[s].crystal = 10, 0
@@ -66,17 +80,19 @@ class Game:
                     if scenario == 6:
                         unit.assign(dict(action="focus", target=1, pos=HOME[0]))
             else:
-                self.spawn("guard", s, cell(55 if s else 8, 32))
+                x, y = self.geo.point(home)
+                dx = 1 if x < self.board.size // 2 else -1
+                self.spawn("guard", s, self.geo.cell(x + 2 * dx, y))
                 if not scenario:
-                    for x, y in ((7, 30), (8, 31), (8, 33), (7, 34)):
-                        self.spawn("worker", s, mirror(cell(x, y)) if s else cell(x, y))
+                    for i, j in ((1, -2), (2, -1), (2, 1), (1, 2)):
+                        self.spawn("worker", s, self.geo.cell(x + i * dx, y + j))
         if not scenario:
             for kind, p, amount in self.board.nodes:
                 self.spawn(kind, -1, p, stock=amount)
 
     def spawn(self, kind, side, pos, *, stock=None, building=False):
         identifier = self.next_ids[side]
-        self.next_ids[side] += 3
+        self.next_ids[side] += len(self.next_ids)
         hp = stock if stock is not None else PRODUCTS[kind].hp
         if kind == "hq" and "fortify" in self.teams[side].upgrades:
             hp += FORTRESS_HP
@@ -102,36 +118,40 @@ class Game:
         return self.board.walls | {
             u.pos
             for u in self.objects.values()
-            if not u.unit and (eyes & BITS[u.pos] or str(u.id) in self.teams[side].nodes)
+            if not u.unit and (eyes & bit(u.pos) or str(u.id) in self.teams[side].nodes)
         }
 
     def observe(self):
-        self.eyes = vision(self.objects.values())
+        self.eyes = vision(self.objects.values(), self.geo, self.alliances)
         for s, team in enumerate(self.teams):
             team.explored |= self.eyes[s]
             for obj in self.objects.values():
-                if obj.side == -1 and self.eyes[s] & BITS[obj.pos]:
+                if obj.side == -1 and self.eyes[s] & bit(obj.pos):
                     team.nodes[str(obj.id)] = obj.hp
 
-    def notice(self, side, text, pos=None):
-        for s in (0, 1):
+    def notice(self, side, text, pos=None, *, cue=None):
+        for s in range(len(self.teams)):
             if side in (-1, s):
                 self.serial[s] += 1
         entry = dict(
             tick=self.tick, side=side, text=text, id=len(self.events) + 1, serial=self.serial.copy()
         )
         if pos is not None:
-            entry["pos"] = list(point(pos))
+            entry["pos"] = list(self.geo.point(pos))
+        if cue:
+            entry["cue"] = cue
         self.events.append(entry)
 
     def state(self):
-        return public_world(self, 0 if self.options.mode == "play" else None)
+        return public_world(self, 0 if self.options.mode == "play" and 0 not in self.eliminated else None)
 
     def issue(self, side, identifier, data):
         """One account for both paths, with idempotence scoped to (side, match)."""
         key = (side, identifier)
         if key in self.handled:
             return False, "Приказ уже обработан"
+        if side in self.eliminated:
+            return False, "Сторона выбыла"
         if self.paused or self.result:
             return False, "Игра на паузе или завершена"
         self.handled.add(key)
@@ -150,18 +170,21 @@ class Game:
         choices = {}
         if self.tick % self.hz == 0:
             for s, team in enumerate(self.teams):
-                if team.profile != "human":
-                    agent = Commander(public_world(self, s), s, team.profile, team.memory, self.rng)
+                if team.profile != "human" and s not in self.eliminated:
+                    agent = Commander(
+                        public_world(self, s, planning=True), s, team.profile, team.memory, self.rng
+                    )
                     choices[s] = agent.strategy()
         return choices
 
     def step(self, commands=()):
-        """Gather human and both AI intentions before mutating this tick's world."""
+        """Gather human and all AI intentions before mutating this tick's world."""
         if self.paused or self.result:
             return [(False, "Игра на паузе или завершена") for _ in commands]
         choices = self.plans()
         answers = []
-        for s in (self.tick % 2, 1 - self.tick % 2):
+        for offset in range(len(self.teams)):
+            s = (self.tick + offset) % len(self.teams)
             team = self.teams[s]
             if team.profile == "human":
                 answers = [self.issue(s, uid, data) for uid, data in commands]
@@ -173,9 +196,11 @@ class Game:
                     previous = team.goal or "Старт"
                     if statuses and not statuses[0][0]:
                         label = "отказ: " + statuses[0][1]
+                    intro = DOCTRINES[team.profile] + ". " if not team.goal else ""
+                    marker = f"{s + 1} · " if len(self.teams) > 2 else ""
                     self.notice(
                         s,
-                        f"{NAMES[team.profile]} · Utility AI · {previous} → {goal}: {reason}. "
+                        f"{marker}{NAMES[team.profile]} · Utility AI · {previous} → {goal}: {reason}. {intro}"
                         f"Приказ: {label}",
                         memory.get("target"),
                     )
@@ -192,52 +217,74 @@ class Game:
 
     def finish_if_needed(self):
         bases = {u.side for u in self.objects.values() if u.kind == "hq" and not u.remaining}
-        if len(bases) < 2:
-            winner = next(iter(bases), -1)
+        alive = {self.alliances[s] for s in bases}
+        if self.options.layout == "ffa":
+            for s, team in enumerate(self.teams):
+                if s in bases or s in self.eliminated:
+                    continue
+                self.eliminated.append(s)
+                for obj in self.own(s):
+                    self.remove(obj)
+                team.goal, team.reason = "Выбыл", "Потерян последний штаб"
+                self.notice(-1, f"Сторона {s + 1} ({NAMES[team.profile]}) выбыла")
+        if len(alive) < 2:
+            winner = next(iter(alive), -1)
             reason = (
-                "Оба последних штаба потеряны одновременно"
-                if not bases
-                else "Уничтожены все штабы соперника"
+                "Последние штабы потеряны одновременно" if not alive else "Уничтожены все штабы соперника"
             )
         elif self.tick >= self.limit:
             if self.options.scenario:
                 winner, reason = -1, "Лимит контрольной позиции: 15 минут"
             else:
-                a, b = [t.score(self.own(s)) for s, t in enumerate(self.teams)]
-                winner = -1 if a == b else int(b > a)
-                reason = f"Истекло время. Очки: {a} : {b}"
+                totals = dict.fromkeys(sorted(alive), 0)
+                for s, team in enumerate(self.teams):
+                    if self.alliances[s] in alive:
+                        totals[self.alliances[s]] += team.score(self.own(s))
+                leaders = [a for a in totals if totals[a] == max(totals.values())]
+                winner = leaders[0] if len(leaders) == 1 else -1
+                scores = " : ".join(str(score) for score in totals.values())
+                reason = "Истекло время. Очки: " + scores
         else:
             return
         self.result = dict(winner=winner, reason=reason)
         self.notice(-1, reason)
 
     def surrender(self):
-        if self.options.mode != "play" or self.result:
+        if self.options.mode != "play" or self.result or 0 in self.eliminated:
             raise Refused("Сейчас нельзя сдаться")
-        self.result = dict(winner=1, reason="Игрок сдался")
+        # FFA still has independent rivals; do not crown a random opponent on exit.
+        self.result = dict(winner=-2 if self.options.layout == "ffa" else 1, reason="Игрок сдался")
         self.notice(-1, self.result["reason"])
 
     def dump(self):
         """Versioned JSON, never pickle. Derived geometry/visibility are rebuilt."""
         state = vars(self).copy()
-        for key in ("board", "blocks", "eyes", "handled"):
+        for key in ("board", "geo", "blocks", "eyes", "handled"):
             state.pop(key)
         state.update(
             version=VERSION,
+            board=self.board.snapshot(),
             options=self.options.model_dump(),
             objects=[vars(o) for o in self.objects.values()],
-            teams=[vars(t) for t in self.teams],
+            teams=[dict(vars(t), explored=hex(t.explored)) for t in self.teams],
         )
         return json.dumps(state, separators=(",", ":"), ensure_ascii=False)
 
     @classmethod
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
-        if fields.pop("version") != VERSION:
+        version = fields.pop("version")
+        if version not in ("local-1", VERSION):
             raise Refused("Сохранение создано другой версией правил")
-        game = cls(fields.pop("options"))
+        # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
+        board = Terrain.load(fields.pop("board")) if version == VERSION else None
+        game = cls(fields.pop("options"), board=board)
         game.objects = {data["id"]: Entity(**data) for data in fields.pop("objects")}
-        game.teams = [Team(**data) for data in fields.pop("teams")]
+        teams = fields.pop("teams")
+        if version == VERSION:
+            for team in teams:
+                team["explored"] = int(team["explored"], 16)
+        game.teams = [Team(**data) for data in teams]
         vars(game).update(fields)
         game.blocks = set(game.board.walls) | {u.pos for u in game.objects.values() if not u.unit}
         game.handled = {(entry["side"], entry["id"]) for entry in game.log}
@@ -246,7 +293,7 @@ class Game:
 
     def replay(self):
         """Reissue player requests at their original ticks. AI is recomputed, not trusted."""
-        copy = Game(self.options.model_dump())
+        copy = Game(self.options.model_dump(), board=self.board)
         timeline = defaultdict(list)
         if self.options.mode == "play":
             for entry in self.log:

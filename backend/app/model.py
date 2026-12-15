@@ -12,28 +12,41 @@ from .balance import (
     NAMES,
     ORDERS,
     PRODUCTS,
-    SIZE,
     SUPPLY,
     UNITS,
 )
-from .terrain import BITS, COUNT, disk, point
+from .grid import bit
 
 
 class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
+ProfileName = Literal["spark", "bastion", "kite", "forge"]
+
+
 class Options(Strict):
     mode: Literal["play", "watch"] = "play"
-    map: Literal["valley", "islands", "ridge"] = "valley"
+    map: Literal["valley", "islands", "ridge", "frontier"] = "valley"
     seed: int = Field(default=1, ge=0, lt=2**31)
     difficulty: Literal["easy", "normal", "hard"] = "normal"
-    opponent: Literal["spark", "bastion"] = "spark"
+    layout: Literal["duel", "ffa", "teams"] = "duel"
+    profiles: list[ProfileName] | None = Field(default=None, min_length=2, max_length=4)
+    opponent: ProfileName = "spark"
     hz: int = Field(default=10, ge=10, le=20)
     scenario: int | None = Field(default=None, ge=1, le=6)
 
     @model_validator(mode="after")
     def check_position(self):
+        n = 2 if self.layout == "duel" else 4
+        if self.profiles:
+            if len(self.profiles) != n:
+                raise ValueError("Нужен профиль для каждой стороны")
+            self.opponent = self.profiles[1]
+        if n == 4:
+            self.map = "frontier"
+        if self.scenario and (n != 2 or self.profiles):
+            raise ValueError("У позиции фиксированные стороны")
         if self.scenario and self.mode != "watch":
             raise ValueError("Контрольные позиции доступны только при наблюдении")
         if self.scenario:
@@ -57,7 +70,7 @@ class Command(Strict):
         "rally",
     ]
     ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=MAX_POP)
-    at: list[Annotated[int, Field(ge=0, lt=SIZE)]] | None = Field(default=None, min_length=2, max_length=2)
+    at: list[Annotated[int, Field(ge=0, lt=256)]] | None = Field(default=None, min_length=2, max_length=2)
     target: int | None = Field(default=None, gt=0)
     product: str | None = Field(default=None, max_length=25)
     append: bool = False
@@ -123,7 +136,7 @@ class Entity:
         self.order = {}
         self.assign(next_order, append=True)
 
-    def show(self, hz: int, tick: int, eyes: int | None, private: bool) -> dict:
+    def show(self, hz: int, tick: int, eyes: int | None, private: bool, point) -> dict:
         progress = 1 - self.remaining / (PRODUCTS[self.kind].seconds * hz) if self.remaining else 1
         data = dict(
             id=self.id,
@@ -154,7 +167,7 @@ class Entity:
         if (
             self.hit_pos is not None
             and tick - self.last_hit <= hz * 0.35
-            and (eyes is None or BITS[self.hit_pos] & eyes)
+            and (eyes is None or bit(self.hit_pos) & eyes)
         ):
             data["hit"] = list(point(self.hit_pos))
         return data
@@ -211,41 +224,49 @@ class Team:
         return value + (self.stats["ore"] + self.stats["crystal"]) // 10
 
 
-def vision(objects):
-    masks = [0, 0]
+def vision(objects, geo, alliances):
+    masks = [0] * len(alliances)
     for obj in objects:
         if obj.side >= 0:
-            masks[obj.side] |= disk(obj.pos, 2 if obj.remaining else PRODUCTS[obj.kind].sight)
-    return masks
+            masks[alliances[obj.side]] |= geo.disk(
+                obj.pos, 2 if obj.remaining else PRODUCTS[obj.kind].sight
+            )
+    return [masks[a] for a in alliances]
 
 
-def fog(explored: int, visible: int):
+def fog(explored: int, visible: int, count: int):
     # Least-significant bit corresponds to the north-west corner.
-    known = f"{explored:0{COUNT}b}"[::-1]
-    seen = f"{visible:0{COUNT}b}"[::-1]
-    return "".join("2" if b == "1" else a for a, b in zip(known, seen))
+    # Convert the two packed integer planes in C. For a known visible cell
+    # ASCII '1' + 1 = '2'; one byte per cell so carries can never cross a cell.
+    known = f"{explored:0{count}b}".encode()
+    seen = f"{visible:0{count}b}".encode().translate(_BINARY)
+    combined = int.from_bytes(known) + int.from_bytes(seen)
+    return combined.to_bytes(count).decode()[::-1]
 
 
-def public_world(game, side: int | None):
+_BINARY = bytes.maketrans(b"01", b"\x00\x01")
+
+
+def public_world(game, side: int | None, *, planning=False):
     eyes = game.eyes[side] if side is not None else None
-    teams = [None, None]
+    teams = [None] * len(game.teams)
     for s, team in enumerate(game.teams):
         if side is None or side == s or game.result:
             teams[s] = team.show(game.own(s), game.tick, game.hz)
     entities = []
     for obj in game.objects.values():
-        if eyes is not None and not (eyes & BITS[obj.pos]):
+        if eyes is not None and not (eyes & bit(obj.pos)):
             if obj.kind not in DEPOSITS or str(obj.id) not in game.teams[side].nodes:
                 continue
             # A remembered source is a last known observation, not a sensor.
-            data = obj.show(game.hz, game.tick, eyes, False)
+            data = obj.show(game.hz, game.tick, eyes, False, game.geo.point)
             data["hp"] = game.teams[side].nodes[str(obj.id)]
         else:
-            data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side)
+            data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side, game.geo.point)
         entities.append(data)
-    plane = "2" * COUNT if eyes is None else fog(game.teams[side].explored, eyes)
+    plane = "2" * game.geo.count if eyes is None else fog(game.teams[side].explored, eyes, game.geo.count)
     events = []
-    for entry in reversed(game.events):
+    for entry in () if planning else reversed(game.events):
         if side is None or entry["side"] in (side, -1):
             notice = {k: v for k, v in entry.items() if k != "side"}
             notice["id"] = entry["serial"][side] if side is not None else entry["id"]
@@ -267,7 +288,14 @@ def public_world(game, side: int | None):
         speed=game.speed,
         paused=game.paused,
         result=game.result,
-        walls=sorted(game.board.walls),
+        size=game.board.size,
+        homes=[list(game.geo.point(p)) for p in game.board.homes],
+        alliances=game.alliances.copy(),
+        eliminated=game.eliminated.copy(),
+        gates=list(game.board.gates),
+        generator=game.board.version,
+        attempt=game.board.attempt,
+        walls=game.board.walls if planning else sorted(game.board.walls),
         entities=entities,
         fog=plane,
         teams=teams,

@@ -12,7 +12,7 @@ from .balance import (
     UPGRADES,
 )
 from .model import Command
-from .terrain import BITS, around, cell, dist, preserves_access, route
+from .grid import bit
 
 
 class Refused(ValueError):
@@ -51,17 +51,17 @@ def cancel(game, side, building, index):
     return f"Возврат: {ore} руды, {crystal} кристаллов"
 
 
-def slots(target, units, blocked, occupied):
+def slots(game, target, units, blocked, occupied):
     """A compact formation; spatial ordering avoids crossed paths to the same point."""
     free = sorted(
-        (p for p in around(target, 12) if p not in blocked and p not in occupied),
-        key=lambda p: (dist(p, target), p),
+        (p for p in game.geo.around(target, 12) if p not in blocked and p not in occupied),
+        key=lambda p: (game.geo.dist(p, target), p),
     )
     require(len(free) >= len(units), "Вокруг точки не хватает места")
     positions = free[: len(units)]
     assigned = []
-    for obj in sorted(units, key=lambda u: (dist(u.pos, target), u.id)):
-        dest = min(positions, key=lambda p: (dist(p, obj.pos), p))
+    for obj in sorted(units, key=lambda u: (game.geo.dist(u.pos, target), u.id)):
+        dest = min(positions, key=lambda p: (game.geo.dist(p, obj.pos), p))
         positions.remove(dest)
         assigned.append((obj, dest))
     return assigned
@@ -73,7 +73,9 @@ def execute(game, side: int, cmd: Command):
     team = game.teams[side]
     action, product = cmd.action, cmd.product
     obj = group[0]
-    dest = cell(*cmd.at) if cmd.at else None
+    if cmd.at:
+        require(max(cmd.at) < game.board.size, "Точка за пределами карты")
+    dest = game.geo.cell(*cmd.at) if cmd.at else None
     own = game.own(side)
 
     if action in ("train", "research", "cancel", "rally"):
@@ -84,7 +86,9 @@ def execute(game, side: int, cmd: Command):
         if action == "rally":
             require(obj.kind in ("hq", "factory"), "Здесь нет точки сбора")
             blocks = game.known_blocks(side)
-            require(dest not in blocks and route(obj.pos, dest, blocks) is not None, "Место недоступно")
+            require(
+                dest not in blocks and game.geo.route(obj.pos, dest, blocks) is not None, "Место недоступно"
+            )
             obj.rally = dest
             return "Точка сбора изменена"
         require(len(obj.queue) < MAX_QUEUE, "Очередь заполнена")
@@ -110,21 +114,22 @@ def execute(game, side: int, cmd: Command):
         require(all(len(u.pending) < MAX_ORDERS for u in group), "Очередь приказов заполнена")
     if action == "build":
         require(product in BUILDINGS and all(u.kind == "worker" for u in group), "Нужны рабочие")
-        require(game.eyes[side] & BITS[dest], "Сначала разведайте место стройки")
+        require(game.eyes[side] & bit(dest), "Сначала разведайте место стройки")
         require(
             dest not in game.board.walls and all(u.pos != dest for u in game.objects.values()),
             "Клетка занята",
         )
         blocks = game.known_blocks(side)
-        require(preserves_access(dest, blocks), "Стройка перекроет проход")
+        require(game.geo.preserves_access(dest, blocks), "Стройка перекроет проход")
         require(
-            all(route(u.pos, dest, blocks, adjacent=True) is not None for u in group),
+            all(game.geo.route(u.pos, dest, blocks, adjacent=True) is not None for u in group),
             "К стройке нет прохода",
         )
         spend(team, PRODUCTS[product])
         foundation = game.spawn(product, side, dest, building=True)
         for u in group:
             u.assign(dict(action="build", target=foundation.id, pos=dest), cmd.append)
+        game.notice(side, "Начата стройка: " + PRODUCTS[product].label, dest, cue="foundation")
         return "Стройка начата"
     if action in ("move", "patrol", "advance"):
         blocks = game.known_blocks(side)
@@ -132,11 +137,11 @@ def execute(game, side: int, cmd: Command):
         busy = {
             u.pos
             for u in game.objects.values()
-            if u.unit and u.id not in cmd.ids and (u.side == side or BITS[u.pos] & game.eyes[side])
+            if u.unit and u.id not in cmd.ids and (u.side == side or bit(u.pos) & game.eyes[side])
         }
         tasks = []
-        for u, p in slots(dest, group, blocks, busy):
-            path = route(u.pos, p, blocks, busy=busy)
+        for u, p in slots(game, dest, group, blocks, busy):
+            path = game.geo.route(u.pos, p, blocks, busy=busy)
             require(path is not None, "Нет пути к точке")
             tasks.append((u, dict(action=action, pos=p, home=u.pos), path))
         for u, order, path in tasks:
@@ -147,8 +152,9 @@ def execute(game, side: int, cmd: Command):
         return "Маршрут принят"
     if action == "interact":
         target = game.objects.get(cmd.target)
-        require(target is not None and BITS[target.pos] & game.eyes[side], "Цель вне видимости")
-        if target.side == 1 - side:
+        require(target is not None and bit(target.pos) & game.eyes[side], "Цель вне видимости")
+        if target.side >= 0 and target.side != side:
+            require(game.alliances[target.side] != game.alliances[side], "Это союзник")
             require(all(u.fighter and u.kind != "medic" for u in group), "Выберите боевые отряды")
             job = "focus"
         else:
@@ -166,7 +172,7 @@ def execute(game, side: int, cmd: Command):
                 job = "build" if target.remaining else "repair"
         blocks = game.known_blocks(side)
         require(
-            all(route(u.pos, target.pos, blocks, adjacent=True) is not None for u in group),
+            all(game.geo.route(u.pos, target.pos, blocks, adjacent=True) is not None for u in group),
             "Нет пути к цели",
         )
         for u in group:

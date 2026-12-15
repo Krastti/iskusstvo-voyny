@@ -1,0 +1,112 @@
+"""Run full matches through ordinary commands and create optional endgame fixtures."""
+
+import argparse
+from concurrent.futures import ProcessPoolExecutor
+import csv
+from itertools import product
+from pathlib import Path
+import sys
+
+from measure import Commander, Game, Store, public_world
+
+
+def run(settings):
+    mode, layout, seed = settings
+    profiles = ["kite", "forge", "spark", "bastion"]
+    if seed % 2:
+        profiles = ["forge", "kite", "bastion", "spark"]
+    if layout == "duel":
+        profiles = profiles[:2]
+    opts = dict(mode=mode, seed=seed, layout=layout, map="frontier", profiles=profiles)
+    game = Game(opts)
+    memory = {}
+    snapshots = []
+    while not game.result:
+        requests = []
+        if game.tick % game.hz == 0:
+            assert len({o.pos for o in game.objects.values()}) == len(game.objects)
+            if game.tick % (3 * game.hz) == 0:
+                snapshots = (snapshots + [game.dump()])[-2:]
+            if mode == "play" and 0 not in game.eliminated:
+                # The human slot is driven through the public player view, never via state edits.
+                agent = Commander(public_world(game, 0), 0, profiles[0], memory, game.rng)
+                commands, memory, *_ = agent.strategy()
+                requests = [(f"player-{game.tick}-{i}", c) for i, c in enumerate(commands)]
+        game.step(requests)
+        if game.tick == game.hz * 65:
+            snapshot = game.dump()
+            game = Game.restore(snapshot)
+            assert game.dump() == snapshot
+    result = game.result
+    assert result and 0 < game.tick <= game.limit
+    assert all(t.stats["ore"] + t.stats["crystal"] > 0 for t in game.teams)
+    assert all(t.stats["produced"] > 0 for t in game.teams)
+    last = Game.restore(snapshots[0])
+    timeline = {}
+    if mode == "play":
+        for entry in game.log:
+            if entry["tick"] >= last.tick and entry["side"] == 0:
+                timeline.setdefault(entry["tick"], []).append((entry["id"], entry["data"]))
+    while not last.result:
+        last.step(timeline.get(last.tick, []))
+    assert game.dump() == last.dump()
+    row = [
+        mode,
+        layout,
+        seed,
+        game.board.size,
+        game.board.version,
+        game.board.attempt,
+        "/".join(profiles),
+        game.tick,
+        result["winner"],
+        "clock" if game.tick == game.limit else "hq",
+        game.stops,
+        sum(not e["ok"] for e in game.log),
+        "/".join(str(t.stats["produced"]) for t in game.teams),
+    ]
+    return row, snapshots[0]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--db", type=Path, help="New empty file for observer saves only")
+    parser.add_argument("--workers", type=int, default=3)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[42, 91])
+    args = parser.parse_args()
+    if args.db and args.db.exists():
+        parser.error("Use a new database path; existing saves will never be overwritten")
+    writer = csv.writer(sys.stdout, lineterminator="\n")
+    writer.writerow(
+        [
+            "mode",
+            "layout",
+            "seed",
+            "size",
+            "version",
+            "attempt",
+            "profiles",
+            "ticks",
+            "winner",
+            "end",
+            "stops",
+            "rejections",
+            "trained",
+        ]
+    )
+    db = Store(str(args.db)) if args.db else None
+    try:
+        cases = product(("watch", "play"), ("duel", "ffa", "teams"), args.seeds)
+        with ProcessPoolExecutor(max_workers=args.workers) as pool:
+            for row, snapshot in pool.map(run, cases):
+                writer.writerow(row)
+                sys.stdout.flush()
+                if db and row[0] == "watch":
+                    db.save(Game.restore(snapshot), "final", name=f"Финиш {row[1]} {row[2]}")
+    finally:
+        if db:
+            db.close()
+
+
+if __name__ == "__main__":
+    main()

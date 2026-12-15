@@ -1,90 +1,17 @@
-"""64×64 grid, reflected openings, deterministic A* and integer bit planes for vision."""
+"""The three historical maps and immutable, serializable match terrain."""
 
 from dataclasses import dataclass
 from functools import lru_cache
-from heapq import heappop, heappush
 
 from .balance import SIZE
+from .grid import grid
 
-COUNT = SIZE * SIZE
-MAPS = ("valley", "islands", "ridge")
-
-
-def cell(x: int, y: int) -> int:
-    return x + SIZE * y
-
-
-def point(pos: int) -> tuple[int, int]:
-    return pos % SIZE, pos // SIZE
-
-
-def mirror(pos: int) -> int:
-    x, y = point(pos)
-    return cell(SIZE - 1 - x, y)
-
-
-def dist(a: int, b: int) -> int:
-    return abs(a % SIZE - b % SIZE) + abs(a // SIZE - b // SIZE)
-
-
-def square_distance(a: int, b: int) -> int:
-    return (a % SIZE - b % SIZE) ** 2 + (a // SIZE - b // SIZE) ** 2
-
-
-def around(pos: int, radius=1):
-    x, y = point(pos)
-    for i in range(-radius, radius + 1):
-        for j in range(-radius, radius + 1):
-            if 0 <= x + i < SIZE and 0 <= y + j < SIZE and abs(i) + abs(j) <= radius:
-                yield cell(x + i, y + j)
-
-
-ADJ = tuple(tuple(p for p in around(k) if p != k) for k in range(COUNT))
-BITS = tuple(1 << k for k in range(COUNT))
+# Stable geometry and legacy helpers used by the original maps, A.1–A.6 and test fixtures.
+classic = grid(SIZE)
+COUNT, ADJ = classic.count, classic.adj
+cell, point, mirror, dist, route = classic.cell, classic.point, classic.mirror, classic.dist, classic.route
 HOME = (cell(6, 32), cell(57, 32))
-
-
-@lru_cache(maxsize=16384)
-def disk(pos: int, radius: int) -> int:
-    x, y = point(pos)
-    span = 0
-    for j in range(-radius, radius + 1):
-        if 0 <= j + y < SIZE:
-            half = int((radius * radius - j * j) ** 0.5)
-            lo, hi = max(0, x - half), min(SIZE - 1, x + half)
-            span |= ((1 << (hi - lo + 1)) - 1) << cell(lo, y + j)
-    return span
-
-
-def route(start: int, end: int, blocked, adjacent=False, busy=None) -> list[int] | None:
-    """Empty route = success, None = unreachable. Units cost extra, not a hard wall."""
-    if not 0 <= end < COUNT or (not adjacent and end in blocked and end != start):
-        return None
-    if adjacent and all(p in blocked and p != start for p in ADJ[end]):
-        return None
-    todo = [(dist(start, end), 0, start)]
-    links = {start: start}
-    costs = {start: 0}
-    while todo:
-        _, neg, p = heappop(todo)
-        cost = -neg
-        if cost != costs[p]:
-            continue
-        if p == end or (adjacent and p in ADJ[end]):
-            path = []
-            while p != start:
-                path.append(p)
-                p = links[p]
-            return path[::-1]
-        for q in ADJ[p]:
-            if q in blocked:
-                continue
-            n = cost + (5 if busy and q in busy else 1)
-            if n < costs.get(q, 10**8):
-                costs[q] = n
-                links[q] = p
-                heappush(todo, (n + dist(q, end), -n, q))
-    return None
+MAPS = ("valley", "islands", "ridge")
 
 
 @dataclass(frozen=True)
@@ -92,6 +19,25 @@ class Terrain:
     walls: frozenset[int]
     nodes: tuple[tuple[str, int, int], ...]
     gates: tuple[int, int]
+    homes: tuple[int, ...] = HOME
+    size: int = SIZE
+    version: int = 0
+    attempt: int = 0
+
+    def snapshot(self):
+        return dict(vars(self), walls=sorted(self.walls))
+
+    @classmethod
+    def load(cls, data):
+        return cls(
+            **dict(
+                data,
+                walls=frozenset(data["walls"]),
+                nodes=tuple(map(tuple, data["nodes"])),
+                homes=tuple(data["homes"]),
+                gates=tuple(data["gates"]),
+            )
+        )
 
 
 @lru_cache(maxsize=6)
@@ -136,22 +82,3 @@ def generate(name: str, seal=False) -> Terrain:
                 amount = (430 if kind == "ore" else 285) if idx < 2 else 850
                 sources.append((kind, site, amount))
     return Terrain(frozenset(walls), tuple(sources), gates)
-
-
-def preserves_access(site: int, blocked) -> bool:
-    """Removing a free tile must not split walkable ground into separate regions."""
-    free = set(ADJ[site]) - blocked
-    if not free:
-        return False
-    start = free.pop()
-    seen = {start, site}
-    visit = [start]
-    for p in visit:
-        for q in ADJ[p]:
-            if q not in seen and q not in blocked:
-                free.discard(q)
-                if not free:
-                    return True
-                seen.add(q)
-                visit.append(q)
-    return not free

@@ -11,7 +11,7 @@ from .balance import (
     TOOL_BONUS,
     UPGRADES,
 )
-from .terrain import ADJ, BITS, around, dist, route
+from .grid import bit
 
 
 def produce(game):
@@ -35,19 +35,19 @@ def produce(game):
                         hq.hp += FORTRESS_HP
                         hq.max_hp += FORTRESS_HP
         else:
-            points = [p for p in ADJ[factory.pos] if p not in occupied]
+            points = [p for p in game.geo.adj[factory.pos] if p not in occupied]
             # Do not silently drop a paid-for unit or teleport it through a ring.
             if not points:
                 if game.tick % (10 * game.hz) == 0:
                     game.notice(side, "Освободите выход из здания", factory.pos)
                 continue
             target = factory.rally if factory.rally is not None else factory.pos
-            p = min(points, key=lambda x: dist(x, target))
+            p = min(points, key=lambda x: game.geo.dist(x, target))
             occupied.add(p)
             unit = game.spawn(product, side, p)
             team.stats["produced"] += 1
             if factory.rally is not None:
-                close = sorted(around(target, 4), key=lambda x: (dist(x, target), x))
+                close = sorted(game.geo.around(target, 4), key=lambda x: (game.geo.dist(x, target), x))
                 destination = next((q for q in close if q not in occupied), None)
                 if destination is not None:
                     unit.assign(dict(action="move", pos=destination))
@@ -59,8 +59,8 @@ def closest_depot(game, worker):
     own = game.own(worker.side)
     candidates = [u for u in own if u.kind in ("hq", "depot") and not u.remaining]
     blocks = game.known_blocks(worker.side)
-    for depot in sorted(candidates, key=lambda u: dist(u.pos, worker.pos)):
-        if route(worker.pos, depot.pos, blocks, adjacent=True) is not None:
+    for depot in sorted(candidates, key=lambda u: game.geo.dist(u.pos, worker.pos)):
+        if game.geo.route(worker.pos, depot.pos, blocks, adjacent=True) is not None:
             return depot
     return None
 
@@ -92,7 +92,7 @@ def service(game, worker):
     if not target:
         worker.finish()
         return
-    if target.pos not in ADJ[worker.pos]:
+    if target.pos not in game.geo.adj[worker.pos]:
         return target.pos
     if worker.cargo and action in ("gather", "deliver"):
         deposit(game, worker)
@@ -106,12 +106,12 @@ def service(game, worker):
                 u
                 for u in game.objects.values()
                 if u.kind == target.kind
-                and BITS[u.pos] & game.eyes[worker.side]
+                and bit(u.pos) & game.eyes[worker.side]
                 and u.hp
-                and dist(u.pos, target.pos) <= 14
+                and game.geo.dist(u.pos, target.pos) <= 14
             ]
             if alternatives and not worker.pending:
-                new = min(alternatives, key=lambda u: dist(u.pos, worker.pos))
+                new = min(alternatives, key=lambda u: game.geo.dist(u.pos, worker.pos))
                 worker.assign(dict(action="gather", target=new.id, pos=new.pos))
             else:
                 worker.finish()
@@ -123,8 +123,8 @@ def service(game, worker):
             worker.work = 0
             target.hp -= count
             if not target.hp:
-                for s in range(2):
-                    if BITS[target.pos] & game.eyes[s]:
+                for s in range(len(game.teams)):
+                    if bit(target.pos) & game.eyes[s]:
                         game.notice(s, "Источник истощён: " + MATERIALS[target.kind], target.pos)
         return
     if action == "build" and target.remaining:
@@ -135,7 +135,9 @@ def service(game, worker):
         if not target.remaining:
             target.hp = min(target.hp, target.max_hp)
             team.stats["buildings"] += 1
-            game.notice(worker.side, "Построено: " + PRODUCTS[target.kind].label, target.pos)
+            game.notice(
+                worker.side, "Построено: " + PRODUCTS[target.kind].label, target.pos, cue="complete"
+            )
             worker.finish()
     elif action == "repair" and target.hp < target.max_hp:
         worker.work += 1

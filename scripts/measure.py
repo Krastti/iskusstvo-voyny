@@ -13,7 +13,7 @@ from app.brain import Commander
 from app.model import public_world
 from app.simulation import Game
 from app.storage import Store
-from app.terrain import MAPS, HOME, cell, dist, point
+from app.terrain import MAPS
 
 
 def trial(options):
@@ -57,24 +57,33 @@ def trial(options):
 
 def benchmark(count):
     """Isolate motion/rendering: one two-tile patrol per worker, no free production."""
-    game = Game({"seed": 17})
+    game = Game(dict(seed=17, layout="teams", map="frontier"))
     for u in list(game.objects.values()):
         if u.kind != "hq":
             game.remove(u)
     for team in game.teams:
         team.ore = team.crystal = 0
+    geo = game.geo
+    home = game.board.homes[0]
+    hx, hy = geo.point(home)
     slots = []
-    for y in range(20, 44, 2):
-        for x in range(1, 29):
-            a, b = cell(x, y), cell(x, y + 1)
-            if a in game.blocks or b in game.blocks or min(dist(a, HOME[0]), dist(b, HOME[0])) <= 7:
+    # Keep both legal rally destinations and the HQ click target clear.
+    clear = {geo.cell(hx - 3, hy + offset) for offset in (-1, 1)}
+    for y in range(hy - 12, hy + 12, 2):
+        for x in range(hx - 12, hx + 13):
+            a, b = geo.cell(x, y), geo.cell(x, y + 1)
+            if a in game.blocks or b in game.blocks or a in clear or b in clear:
+                continue
+            if min(geo.dist(home, a), geo.dist(home, b)) <= 1:
                 continue
             slots.append((a, b))
-    slots.sort(key=lambda pair: dist(cell(14, 32), pair[0]))
+    slots.sort(key=lambda pair: geo.square_distance(home, pair[0]))
     assert len(slots) >= count
     for i, (a, b) in enumerate(slots[:count]):
-        u = game.spawn("worker", i % 2, a)
-        ok, why = game.issue(i % 2, f"patrol-{i}", dict(action="patrol", ids=[u.id], at=list(point(b))))
+        u = game.spawn("worker", (i % 2) * 2, a)
+        ok, why = game.issue(
+            u.side, f"patrol-{i}", dict(action="patrol", ids=[u.id], at=list(geo.point(b)))
+        )
         assert ok, why
     game.observe()
     assert sum(e["kind"] == "worker" for e in game.state()["entities"]) == count
@@ -88,6 +97,7 @@ def measure_steps(game):
         game.step()
         samples.append((time.perf_counter_ns() - start) / 1e6)
     count = sum(u.unit and u.order.get("action") == "patrol" for u in game.objects.values())
+    assert count == len([u for u in game.objects.values() if u.unit])
     print(
         "ticks=600 patrols=",
         count,

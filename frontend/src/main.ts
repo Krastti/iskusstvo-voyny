@@ -1,5 +1,7 @@
 import "./style.css";
 import { menu, game, help } from "./layout";
+import { audio } from "./audio";
+import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, updateRecruit } from "./match-ui";
 import { Battlefield } from "./scene";
 import type {
   Building,
@@ -29,6 +31,7 @@ const esc = (x: unknown) =>
       ]!,
   );
 const names = {
+  frontier: "Рубеж",
   valley: "Долина",
   islands: "Острова",
   ridge: "Гребень",
@@ -64,9 +67,7 @@ let selected: number[] = [],
   build: Building | null = null;
 let dmode = "",
   mode: Options["mode"] = "play",
-  toastTimer = 0,
-  audio: AudioContext | undefined,
-  volume = Number(localStorage.getItem("rts.volume") ?? 35);
+  toastTimer = 0;
 const waiting = new Map<
   string,
   { request: Request; timer: number; pos?: Point }
@@ -93,28 +94,8 @@ function say(s: string) {
   clearTimeout(toastTimer);
   toastTimer = window.setTimeout(() => (area.hidden = true), 3700);
 }
-document.addEventListener("pointerdown", () => {
-  try {
-    audio ??= new AudioContext();
-    void audio.resume().catch(() => {});
-  } catch {
-    /* optional */
-  }
-});
-function beep(ok: boolean) {
-  if (!audio || !volume) return;
-  const at = audio.currentTime,
-    o = audio.createOscillator(),
-    g = audio.createGain();
-  g.gain.setValueAtTime(volume / 1600, at);
-  g.gain.exponentialRampToValueAtTime(0.001, at + 0.15);
-  o.frequency.setValueAtTime(ok ? 550 : 225, at);
-  o.frequency.exponentialRampToValueAtTime(ok ? 760 : 145, at + 0.12);
-  o.connect(g);
-  g.connect(audio.destination);
-  o.start();
-  o.stop(at + 0.16);
-}
+document.addEventListener("pointerdown", () => audio.unlock());
+document.addEventListener("keydown", () => audio.unlock());
 function send(request: Request, pos?: Point) {
   if (!ready || ws.readyState !== WebSocket.OPEN) {
     say("Связь с локальной игрой не установлена.");
@@ -176,7 +157,7 @@ function reconnect() {
       clearTimeout(p.timer);
       waiting.delete(r.id);
       if (p.request.type === "command") {
-        beep(r.ok);
+        audio.command(r.ok, p.request.command);
         if (r.ok && p.pos) scene?.mark(p.pos);
       }
       if (!r.ok) {
@@ -221,6 +202,7 @@ function disarm() {
   scene?.preview(null, null, false);
 }
 function showMenu() {
+  audio.leave();
   scene?.destroy();
   scene = null;
   state = null;
@@ -237,6 +219,7 @@ function showState(s: State) {
   const fresh = state?.match !== s.match || !E("battle"),
     result = s.result && (fresh || !state?.result);
   state = s;
+  if (s.eliminated.includes(0) && s.options.mode === "play") disarm();
   if (fresh) {
     scene?.destroy();
     app.innerHTML = game;
@@ -254,7 +237,7 @@ function showState(s: State) {
   }
   sessionStorage.setItem(session, s.match);
   scene?.update(s);
-  if (fresh) scene?.center(s.options.mode === "play" ? [9, 32] : [31, 32]);
+  audio.update(s);
   const keep = selected.filter((id) => s.entities.some((e) => e.id === id));
   if (keep.length !== selected.length) {
     selected = keep;
@@ -278,32 +261,35 @@ dlg.addEventListener("close", () => {
 });
 function newDialog(watch: boolean) {
   mode = watch ? "watch" : "play";
-  open(
-    "new",
-    `<h2>${watch ? "Наблюдать матч ИИ" : "Новая игра"}</h2><p>${watch ? "Запад и восток сыграют разными профилями. Выбор контрольного случая задаёт карту и профили автоматически." : "Вы начнёте на западе; соперник займёт восток."}</p><form id="newForm"><div class="form-grid"><label>Карта<select name="map"><option value="valley">Долина</option><option value="islands">Острова</option><option value="ridge">Гребень</option></select></label><label>${watch ? "Профиль востока" : "Профиль соперника"}<select name="opponent"><option value="spark">Искра — перехват инициативы</option><option value="bastion">Бастион — развитие базы</option></select></label><label>Сложность<select name="difficulty"><option value="easy">Лёгкая</option><option value="normal" selected>Средняя</option><option value="hard">Высокая</option></select></label><label>Шаг симуляции<select name="hz"><option value="10">10 Гц</option><option value="20">20 Гц</option></select></label><label>Начальное число карты<input required name="seed" type="number" min="0" max="2147483647" value="${crypto.getRandomValues(new Uint32Array(1))[0] >>> 1}"></label>${watch ? `<label>Контрольный случай<select name="scenario"><option value="">Не выбран</option>${[1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}">А.${i}</option>`).join("")}</select></label>` : ""}</div><div class="dialog-actions"><button class="primary">Начать матч</button>${back}</div></form>`,
-  );
+  open("new", recruitForm(watch, back));
+  updateRecruit(E<HTMLFormElement>("newForm"), watch);
 }
+
 function loadDialog() {
   open(
     "load",
-    `<h2>Загрузить игру</h2><div class="save-list">${saves.length ? saves.map((s, i) => `<button data-load="${i}"><strong>${esc(s.name)}</strong><small>${esc(names[s.options.map])} · ${clock(s.seconds)} · ${esc(new Date(s.updated).toLocaleString("ru-RU"))}</small></button>`).join("") : "<p>Сохранений пока нет.</p>"}</div><div class="dialog-actions">${back}</div>`,
+    `<h2>Загрузить игру</h2><div class="save-list">${saves.length ? saves.map((s, i) => `<button data-load="${i}"><strong>${esc(s.name)}</strong><small>${esc(names[s.options.map])} · ${layouts[s.options.layout ?? "duel"]} · seed ${s.options.seed} · ${clock(s.seconds)} · ${esc(new Date(s.updated).toLocaleString("ru-RU"))}</small></button>`).join("") : "<p>Сохранений пока нет.</p>"}</div><div class="dialog-actions">${back}</div>`,
   );
 }
 function matchMenu() {
   open(
     "match",
-    `<h2>Меню матча</h2><div class="dialog-actions"><button class="primary" data-ui="close">К полю</button><button data-ui="save">Сохранить</button><button data-ui="settings">Настройки</button><button data-ui="help">Как играть</button>${state?.options.mode === "play" && !state.result ? '<button data-ui="surrender">Сдаться</button>' : ""}<button data-ui="leave">В главное меню</button></div>`,
+    `<h2>Меню матча</h2><p class="muted">Seed: ${state?.options.seed}</p><div class="dialog-actions"><button class="primary" data-ui="close">К полю</button><button data-ui="save">Сохранить</button><button data-ui="settings">Настройки</button><button data-ui="help">Как играть</button>${state && canControl(state) ? '<button data-ui="surrender">Сдаться</button>' : ""}<button data-ui="leave">В главное меню</button></div>`,
   );
 }
 function aiLog() {
   if (state?.options.mode !== "watch") return;
+  const s = state;
   const lines = state.events
     .filter((n) => n.text.includes(" · Utility AI · "))
     .slice()
     .reverse();
   open(
     "aiLog",
-    `<h2>Решения ИИ</h2><p class="muted">Последние решения обоих профилей.</p><div class="save-list">${
+    `<h2>Решения ИИ</h2><div class="general-grid log-generals">${s.teams.map((t, i) => {
+        const p = profileFor(s.options, i), g = generals[p];
+        return `<article class="general-card side${i}"><strong>${blazon(p)} ${esc(t?.name ?? g.name)} · ${g.motto}</strong><div class="general-text"><span>${g.strength} ${g.weakness} ${g.reaction}</span></div></article>`;
+      }).join("")}</div><p class="muted">Последние решения генералов. Нажмите на запись, чтобы перейти к месту события.</p><div class="save-list">${
       lines
         .map((n) =>
           n.pos
@@ -316,25 +302,37 @@ function aiLog() {
 }
 function resultDialog() {
   if (!state?.result) return;
-  const { winner, reason } = state.result;
+  const s = state, { winner, reason } = s.result!;
+  const won = winner === s.alliances[0] && (s.options.layout === "teams" || !s.eliminated.includes(0));
+  const title = winner === -1 ? "Ничья" : winner === -2 ? "Поражение: вы сдались"
+    : s.options.mode === "play" ? (won ? "Победа" : "Поражение")
+    : s.options.layout === "teams" ? "Победа команды " + (winner + 1)
+    : "Победа: " + esc(s.teams.find((_, i) => s.alliances[i] === winner)?.name);
   open(
     "result",
-    `<h2>${winner < 0 ? "Ничья" : state.options.mode === "play" ? (winner === 0 ? "Победа" : "Поражение") : "Победа: " + esc(state.teams[winner]?.name)}</h2><p>${esc(reason)}</p>${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · <span class="ore">◆ ${t.stats.ore}</span> <span class="crystal">✦ ${t.stats.crystal}</span><br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions"><button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>${back}</div>`,
+    `<h2>${title}</h2><p>${esc(reason)}</p>${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · <span class="ore">◆ ${t.stats.ore}</span> <span class="crystal">✦ ${t.stats.crystal}</span><br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions"><button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>${back}</div>`,
   );
 }
+function canControl(s: State) {
+  return s.options.mode === "play" && !s.result && !s.eliminated.includes(0);
+}
+function spectator(s: State) {
+  return s.options.mode === "watch" || s.eliminated.includes(0);
+}
 function owned() {
-  return state?.options.mode === "play" && !state.result
+  return state && canControl(state)
     ? state.entities.filter((e) => e.side === 0 && selected.includes(e.id))
     : [];
 }
 function choose(ids: number[], add = false) {
   selected = [...new Set(add ? selected.concat(ids) : ids)];
+  if (ids.length) audio.select();
   scene?.select(selected);
   disarm();
   render();
 }
 function issue(action: Order, ids: number[], extra: Partial<Command> = {}) {
-  if (!ids.length) return;
+  if (!ids.length || !state || !canControl(state)) return;
   send(
     { type: "command", command: { action, ids, ...extra } },
     extra.at ?? state?.entities.find((e) => e.id === extra.target)?.pos,
@@ -351,6 +349,7 @@ function productButton(k: Product, e: Entity) {
   const b = builds.includes(k as Building),
     u = upgrades.includes(k),
     t = state.teams[0];
+  if (!t) return "";
   const reason =
     e.progress < 1
       ? "Здание строится"
@@ -372,21 +371,23 @@ function productButton(k: Product, e: Entity) {
 function render() {
   if (!state || !E("economy")) return;
   const s = state;
+  E("economy").classList.toggle("economy-wide", s.teams.length > 2 && spectator(s));
   html(
     "economy",
     s.teams
       .map((t, i) =>
-        t
-          ? `<div class="team-stat"><b class="side${i}">${esc(t.name)}</b><span class="ore" title="Руда">◆ ${t.ore}<small>+${t.income[0]}/м</small></span><span class="crystal" title="Кристалл">✦ ${t.crystal}<small>+${t.income[1]}/м</small></span><span title="Население">◉ ${t.pop}/${t.cap}</span>${s.options.mode === "play" ? `<button data-ui="idle" title="Простаивающие рабочие · I">I · ${t.idle.length}</button>` : ""}</div>`
+        t && (i === 0 || spectator(s))
+          ? `<div class="team-stat"><b class="side${i}">${esc(t.name)}</b><span class="ore" title="Руда">◆ ${t.ore}<small>+${t.income[0]}/м</small></span><span class="crystal" title="Кристалл">✦ ${t.crystal}<small>+${t.income[1]}/м</small></span><span title="Население">◉ ${t.pop}/${t.cap}</span>${canControl(s) && i === 0 ? `<button data-ui="idle" title="Простаивающие рабочие · I">I · ${t.idle.length}</button>` : ""}</div>`
           : "",
       )
       .join(""),
   );
   E("pause").textContent = s.paused ? "Продолжить" : "Пауза";
   E<HTMLSelectElement>("speed").value = String(s.speed);
+  E("fieldInfo").title = `Seed: ${s.options.seed}`;
   html(
     "fieldInfo",
-    `${esc(names[s.options.map])} · ${clock(s.tick / s.hz)} / ${clock(s.limit / s.hz)}${!ready ? " · Нет связи" : s.result ? " · Матч окончен" : s.paused ? " · Пауза" : ""}`,
+    `${esc(names[s.options.map])} · ${s.size} × ${s.size} · ${layouts[s.options.layout ?? "duel"]} · ${clock(s.tick / s.hz)} / ${clock(s.limit / s.hz)}${!ready ? " · Нет связи" : s.result ? " · Матч окончен" : s.paused ? " · Пауза" : ""}`,
   );
   html(
     "guide",
@@ -396,19 +397,14 @@ function render() {
         ? `Размещение: ${label(build)}. ЛКМ подтвердить · Esc отменить`
         : order
           ? `Укажите цель: ${order === "advance" ? "движение с атакой" : order === "patrol" ? "патруль" : "точка сбора"} · Esc отменить`
-          : s.options.mode === "watch"
-            ? s.teams
-                .map((t) =>
-                  t
-                    ? `<b>${esc(t.name)}:</b> ${esc(t.goal)} · ${esc(t.reason)}`
-                    : "",
-                )
-                .join("<br>")
+          : s.options.mode === "play" && s.eliminated.includes(0)
+            ? "Вы выбыли. Матч продолжается в режиме наблюдения."
+            : s.options.mode === "watch" ? "WASD · камера Колесо · зум Мини-карта · переход"
             : s.tick / s.hz < 100
               ? "Выберите рабочего, затем ПКМ по ◆ руде или ✦ кристаллу. Цель: уничтожить все штабы соперника.<br><small>WASD · камера I · рабочий Пробел · пауза</small>"
               : "WASD · камера ПКМ · приказ Shift + ПКМ · в очередь<br><small>F · атака с движением P · патруль Q · стоп H · удерживать</small>",
   );
-  if (s.options.mode === "watch") {
+  if (spectator(s)) {
     const overview = s.teams
       .map((team, side) => {
         const own = s.entities.filter((i) => i.side === side);
@@ -418,12 +414,13 @@ function render() {
         const force = own.filter(
           (i) => mobile(i) && i.kind !== "worker",
         ).length;
-        return `<span class="side${side}">${esc(team?.name)} · Штабы ${hq.length} (${hp}/${max} ОЗ) · Отряды ${force}</span>`;
+        const p = profileFor(s.options, side);
+        return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${esc(team?.name)}</b>${s.options.layout === "teams" ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
       })
-      .join("<br>");
+      .join("");
     html(
       "observer",
-      overview + '<br><button data-ui="aiLog">Решения ИИ</button>',
+      overview + (s.options.mode === "watch" ? '<button data-ui="aiLog">Решения ИИ</button>' : ""),
     );
   }
   html(
@@ -473,17 +470,17 @@ function render() {
                 ...(queues[o.kind] ?? []).map((k) => productButton(k, o)),
               ].join("")
           : ""
-      : '<p class="muted">Выберите свой отряд или здание.</p>',
+      : '<p class="muted">' + (canControl(s) ? 'Выберите свой отряд или здание.' : 'Приказы недоступны в режиме наблюдения.') + '</p>',
   );
 }
-const cell = ([x, y]: Point) => y * 64 + x;
+const cell = ([x, y]: Point) => y * (state?.size ?? 64) + x;
 function adjacent(i: number) {
-  const x = i % 64;
-  return [x > 0 ? i - 1 : -1, x < 63 ? i + 1 : -1, i - 64, i + 64].filter(
-    (n) => n >= 0 && n < 4096,
+  const size = state?.size ?? 64, x = i % size;
+  return [x > 0 ? i - 1 : -1, x < size - 1 ? i + 1 : -1, i - size, i + size].filter(
+    (n) => n >= 0 && n < size * size,
   );
 }
-let accessCache: { state: State; worker: number; reached: Uint8Array } | null =
+let accessCache: { match: string; key: string; reached: Uint8Array } | null =
   null;
 function canBuild(p: Point) {
   const worker = owned().find((i) => i.kind === "worker");
@@ -495,11 +492,13 @@ function canBuild(p: Point) {
     state.entities.some((e) => cell(e.pos) === goal)
   )
     return false;
-  if (accessCache?.state !== state || accessCache.worker !== worker.id) {
+  const fixed = state.entities.filter((e) => !mobile(e)).map((e) => cell(e.pos));
+  const key = [cell(worker.pos), ...fixed].join(",");
+  if (accessCache?.match !== state.match || accessCache.key !== key) {
     // Match the server's known static blockers; moving units are not walls.
-    const reached = new Uint8Array(4096);
+    const reached = new Uint8Array(state.size ** 2);
     const blocked = new Set(state.walls);
-    for (const e of state.entities) if (!mobile(e)) blocked.add(cell(e.pos));
+    for (const i of fixed) blocked.add(i);
     const q = [cell(worker.pos)];
     reached[q[0]] = 1;
     for (let cursor = 0; cursor < q.length; cursor++)
@@ -508,7 +507,7 @@ function canBuild(p: Point) {
           reached[next] = 1;
           q.push(next);
         }
-    accessCache = { state, worker: worker.id, reached };
+    accessCache = { match: state.match, key, reached };
   }
   return adjacent(goal).some((i) => accessCache!.reached[i] === 1);
 }
@@ -606,7 +605,7 @@ function bindField() {
             (i) =>
               got.includes(i.id) &&
               mobile(i) &&
-              (state?.options.mode === "watch" || i.side === 0),
+              (state && spectator(state) || i.side === 0),
           )
           .map((i) => i.id),
         e.shiftKey,
@@ -667,7 +666,7 @@ function bindField() {
     if (!hit || !own.length) return;
     const target = state?.entities.find((i) => i.id === hit.id);
     if (units.length) {
-      if (target && target.side !== 0) {
+      if (target && (target.side < 0 || state?.alliances[target.side] !== state?.alliances[0])) {
         const active = units.filter((i) =>
           target.side < 0
             ? i.kind === "worker"
@@ -721,15 +720,15 @@ function bindField() {
     { passive: false },
   );
   const center = (e: PointerEvent) => {
-    const r = mini.getBoundingClientRect();
+    const r = mini.getBoundingClientRect(), size = state?.size ?? 64;
     scene?.center([
       Math.max(
         0,
-        Math.min(63, Math.floor(((e.clientX - r.left) / r.width) * 64)),
+        Math.min(size - 1, Math.floor(((e.clientX - r.left) / r.width) * size)),
       ),
       Math.max(
         0,
-        Math.min(63, Math.floor(((e.clientY - r.top) / r.height) * 64)),
+        Math.min(size - 1, Math.floor(((e.clientY - r.top) / r.height) * size)),
       ),
     ]);
   };
@@ -758,54 +757,62 @@ function frame(now: number) {
   lastMap = now;
   const c = E<HTMLCanvasElement>("mini")?.getContext("2d");
   if (!c) return;
-  c.fillStyle = "#0c191d";
-  c.fillRect(0, 0, 128, 128);
-  const walls = new Set(state.walls);
-  for (let i = 0; i < 4096; i++) {
-    const f = state.fog[i];
-    if (f === "0") continue;
-    c.fillStyle =
-      f === "2"
-        ? walls.has(i)
-          ? "#70887a"
-          : "#3b5b51"
-        : walls.has(i)
-          ? "#384646"
-          : "#243337";
-    c.fillRect((i % 64) * 2, (i >> 6) * 2, 2, 2);
-  }
-  for (const e of state.entities) {
-    c.fillStyle =
-      e.side === 0
-        ? "#84f5ce"
-        : e.side === 1
-          ? "#ffc09d"
-          : e.kind === "ore"
-            ? "#ffcf60"
-            : "#c3a5ff";
-    const size = e.kind === "hq" ? 6 : mobile(e) ? 2 : 3;
-    c.fillRect(
-      e.pos[0] * 2 + 1 - size / 2,
-      e.pos[1] * 2 + 1 - size / 2,
-      size,
-      size,
-    );
-  }
-  for (const n of state.events.slice(-6)) {
-    if (n.pos && state.fog[n.pos[1] * 64 + n.pos[0]] === "2") {
-      c.strokeStyle = "#ffe9ba";
-      c.strokeRect(n.pos[0] * 2 - 2, n.pos[1] * 2 - 2, 6, 6);
-    }
-  }
-  const [a, b] = scene.bounds();
-  c.strokeStyle = "#f0fff2";
-  c.strokeRect(a[0] * 2, a[1] * 2, (b[0] - a[0]) * 2, (b[1] - a[1]) * 2);
+  drawMini(c, state, scene);
 }
+const miniGround = document.createElement("canvas");
+let miniMatch = "", miniFog = "", miniTerrain: Uint8Array;
+function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
+  const size = s.size, scale = c.canvas.width / size;
+  const g = miniGround.getContext("2d")!;
+  if (miniMatch !== s.match || miniGround.width !== size) {
+    miniMatch = s.match;
+    miniGround.width = miniGround.height = size;
+    miniTerrain = new Uint8Array(size ** 2);
+    for (const w of s.walls) miniTerrain[w] = 1;
+    miniFog = "";
+  }
+  if (miniFog !== s.fog) {
+    const data = g.createImageData(size, size), colors = [[12,25,29], [36,51,55], [56,70,70], [59,91,81], [112,136,122]];
+    for (let i = 0; i < miniTerrain.length; i++) {
+      const f = s.fog.charCodeAt(i);
+      const rgb = colors[f === 50 ? 3 + miniTerrain[i] : f === 49 ? 1 + miniTerrain[i] : 0];
+      const p = 4 * i;
+      data.data[p] = rgb[0]; data.data[p + 1] = rgb[1]; data.data[p + 2] = rgb[2]; data.data[p + 3] = 255;
+    }
+    g.putImageData(data, 0, 0);
+    miniFog = s.fog;
+  }
+  c.imageSmoothingEnabled = false;
+  c.drawImage(miniGround, 0, 0, c.canvas.width, c.canvas.height);
+  for (const e of s.entities) {
+    c.fillStyle = sideColors[e.side] ?? (e.kind === "ore" ? "#ffcf60" : "#c3a5ff");
+    const dot = e.kind === "hq" ? 6 : mobile(e) ? 2 : 3;
+    c.fillRect((e.pos[0] + .5) * scale - dot / 2, (e.pos[1] + .5) * scale - dot / 2, dot, dot);
+  }
+  c.strokeStyle = "#ffe9ba";
+  for (const n of s.events.slice(-6)) {
+    if (n.pos && s.fog[cell(n.pos)] === "2")
+      c.strokeRect((n.pos[0] + .5) * scale - 3, (n.pos[1] + .5) * scale - 3, 6, 6);
+  }
+  const corner = battle.corners();
+  c.strokeStyle = "#f0fff2";
+  if (corner.length === 4) {
+    c.beginPath();
+    corner.forEach(([x, y], i) => i ? c.lineTo(x * scale, y * scale) : c.moveTo(x * scale, y * scale));
+    c.closePath();
+    c.stroke();
+  } else {
+    const [a, b] = battle.bounds();
+    c.strokeRect(a[0] * scale, a[1] * scale, (b[0] - a[0]) * scale, (b[1] - a[1]) * scale);
+  }
+}
+
 let lastFrame = 0,
   lastMap = 0;
 requestAnimationFrame(frame);
 function idleWorker() {
-  const ids = state?.teams[0].idle;
+  if (!state || !canControl(state)) return;
+  const ids = state.teams[0]?.idle;
   if (!ids?.length) {
     say("Все рабочие заняты.");
     return;
@@ -948,7 +955,7 @@ document.addEventListener("click", (e) => {
     case "settings":
       open(
         "settings",
-        `<h2>Настройки</h2><label>Громкость подтверждений <input type="range" id="volume" min="0" max="100" value="${volume}"> <output id="volLabel">${volume}%</output></label><div class="dialog-actions">${back}</div>`,
+        `<h2>Звук</h2><div class="sound-settings">${(["effects", "ambience"] as const).map((key) => `<label>${key === "effects" ? "Эффекты" : "Фон боя"} <input type="range" data-volume="${key}" min="0" max="100" value="${audio.settings[key]}"><output id="vol-${key}">${audio.settings[key]}%</output></label>`).join("")}<label class="mute"><input id="audioMute" type="checkbox" ${audio.settings.muted ? "checked" : ""}> Отключить звук</label></div><div class="dialog-actions">${back}</div>`,
       );
       break;
     case "help":
@@ -1004,14 +1011,16 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("input", (e) => {
   const t = e.target as HTMLInputElement;
-  if (t.id === "volume") {
-    volume = +t.value;
-    localStorage.setItem("rts.volume", t.value);
-    E("volLabel").textContent = volume + "%";
+  const key = t.dataset.volume;
+  if (key === "effects" || key === "ambience") {
+    audio.set({ [key]: Number(t.value) });
+    E("vol-" + key).textContent = t.value + "%";
   }
 });
 document.addEventListener("change", (e) => {
-  const t = e.target as HTMLSelectElement;
+  const t = e.target as HTMLInputElement;
+  if (t.id === "audioMute") audio.set({ muted: t.checked });
+  if (t.form?.id === "newForm") updateRecruit(t.form, mode === "watch");
   if (t.id === "speed") send({ type: "speed", speed: +t.value });
 });
 document.addEventListener("submit", (e) => {
@@ -1019,15 +1028,7 @@ document.addEventListener("submit", (e) => {
   const d = new FormData(f);
   e.preventDefault();
   if (f.id === "newForm") {
-    const options = {
-      mode,
-      map: d.get("map") as Options["map"],
-      difficulty: d.get("difficulty") as Options["difficulty"],
-      opponent: d.get("opponent") as Options["opponent"],
-      seed: Number(d.get("seed")),
-      hz: Number(d.get("hz")),
-      ...(d.get("scenario") ? { scenario: Number(d.get("scenario")) } : {}),
-    };
+    const options = recruitOptions(d, mode);
     if (![...waiting.values()].some((p) => p.request.type === "start"))
       send({ type: "start", options });
   }
