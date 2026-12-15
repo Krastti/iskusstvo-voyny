@@ -1,7 +1,7 @@
 [project]
 name = "iskusstvo-voyny"
 version = "0.0.1"
-description = "Development smoke stack for the RTS match simulator"
+description = "Local single-player RTS and deterministic Utility AI"
 requires-python = ">=3.13,<3.14"
 dependencies = [
   "fastapi>=0.115,<1",

@@ -1,0 +1,76 @@
+name: Check
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.13'
+      - run: uv sync --locked
+      - run: uv run --locked pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: '0.13.13'
+      - run: uv sync --project backend --locked
+      - run: docker compose config --quiet
+      - name: First launch and repeated start
+        env:
+          RTS_NO_BROWSER: '1'
+        run: |
+          ./start-linux.sh
+          ./start-linux.sh
+          curl --noproxy '*' -fsS http://127.0.0.1:8080/?diagnostics >/dev/null
+      - name: Offline start preserves SQLite across container recreation
+        env:
+          RTS_NO_BROWSER: '1'
+        run: |
+          snapshot="$RUNNER_TEMP/rts-save.json"
+          uv run --project backend --locked python scripts/check-compose-ws.py save "$snapshot"
+          ./stop-linux.sh
+          docker compose down
+          docker compose up -d --no-build --pull never
+          ./start-linux.sh
+          uv run --project backend --locked python scripts/check-compose-ws.py load "$snapshot"
+      - name: Docker logs for failed checks
+        if: failure()
+        run: docker compose logs --tail=100
+      - name: Stop and remove disposable CI data
+        if: always()
+        run: docker compose down --volumes

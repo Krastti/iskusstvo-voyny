@@ -1,21 +1,24 @@
 services:
   backend:
+    image: iskusstvo-voyny-backend:local
     build: ./backend
     environment:
       SQLITE_PATH: /data/game.sqlite3
     volumes:
       - game-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=2))['status']=='ok'"]
+      interval: 3s
+      timeout: 3s
+      start_period: 5s
+      retries: 10
   web:
+    image: iskusstvo-voyny-web:local
     build: ./frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8080:8080"
-  ollama:
-    image: ollama/ollama:latest
-    profiles: [ollama]
-    volumes:
-      - model-data:/root/.ollama
 volumes:
   game-data:
-  model-data:

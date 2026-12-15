@@ -1,0 +1,140 @@
+// Wire protocol for /api/ws. Coordinates are integer cell centres, north = y↓0.
+export type Point = [number, number];
+export type Resource = "ore" | "crystal";
+export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy";
+export type Building = "hq" | "depot" | "house" | "factory" | "lab";
+export type Upgrade = "fortify" | "tools" | "armor" | "power";
+export type Product = Unit | Building | Upgrade;
+export type Kind = Unit | Building | Resource;
+export type MapName = "valley" | "islands" | "ridge";
+export type Profile = "spark" | "bastion";
+export type Difficulty = "easy" | "normal" | "hard";
+export type Order =
+  | "move"
+  | "advance"
+  | "stop"
+  | "hold"
+  | "patrol"
+  | "interact"
+  | "build"
+  | "train"
+  | "research"
+  | "cancel"
+  | "rally";
+export interface Options {
+  map: MapName;
+  seed: number; // 0..2147483647
+  mode: "play" | "watch";
+  opponent: Profile; // side 1, east; side 0 is human or the opposite AI
+  difficulty: Difficulty;
+  scenario?: number; // optional A.1 to A.6 (watch only)
+  hz?: number; // optional 10..20, defaults to 10
+}
+export interface Command {
+  action: Order;
+  ids: number[];
+  at?: Point; // move, advance, patrol, rally, build
+  target?: number; // interact: node, damaged/incomplete ally building, enemy
+  product?: Product; // build, train, research
+  append?: boolean;
+  index?: number; // cancel: queue index (default last) or unfinished building
+}
+export type Request =
+  | { type: "start"; options: Options }
+  | { type: "load"; slot: string }
+  | { type: "save"; name: string }
+  | { type: "pause"; paused: boolean }
+  | { type: "speed"; speed: number }
+  | { type: "command"; command: Command }
+  | { type: "resume"; match: string }
+  | { type: "list" | "leave" | "surrender" };
+// Attach id: string (e.g. crypto.randomUUID) to each request.
+// After ready, send list for menu or resume after reconnection / refresh.
+// leave autosaves then returns to menu. resume and load return a paused match.
+export interface Price {
+  label: string;
+  ore: number;
+  crystal: number;
+  seconds: number;
+  hp: number;
+  pop: number;
+  description: string;
+}
+export interface Rules {
+  products: Record<Product, Price>;
+  supply: Record<Building, number>;
+  maxQueue: number;
+  maxPop: number;
+  refund: number; // 0..1, buildings; queued products refunded in full
+}
+export interface Entity {
+  id: number;
+  kind: Kind;
+  side: number; // -1 neutral, 0 left, 1 right
+  pos: Point;
+  hp: number; // remaining stock for nodes
+  maxHp: number;
+  progress: number; // 0..1, 1 if complete
+  order: string; // Russian, "Свободен" if idle
+  queue: { product: Product; progress: number }[];
+  rally?: Point;
+  destination?: Point;
+  hit?: Point; // brief contact animation toward a visible target
+  cargo?: { kind: Resource; amount: number };
+  waiting?: number; // appended orders
+}
+export interface Team {
+  name: string;
+  ore: number;
+  crystal: number;
+  income: Point; // ore, crystal per last 60s
+  pop: number; // including queued units
+  cap: number;
+  idle: number[];
+  upgrades: Upgrade[];
+  goal: string;
+  reason: string;
+  stats: {
+    ore: number;
+    crystal: number;
+    produced: number;
+    lost: number;
+    buildings: number;
+    score: number;
+  };
+}
+export interface Notice {
+  id: number;
+  tick: number;
+  text: string;
+  pos?: Point;
+}
+export interface State {
+  type: "state";
+  match: string;
+  options: Options;
+  hz: number;
+  tick: number;
+  limit: number; // ticks
+  paused: boolean;
+  speed: number;
+  walls: number[]; // blocked terrain indices y * 64 + x; all entities occupy one cell
+  fog: string; // '0' unknown, '1' explored, '2' visible
+  entities: Entity[];
+  teams: [Team, Team | null]; // hide side 1 during play
+  events: Notice[];
+  result: { winner: number; reason: string } | null; // -1 for draw
+}
+export interface Save {
+  slot: string;
+  name: string;
+  updated: string; // UTC ISO
+  seconds: number;
+  options: Options;
+  result: State["result"];
+}
+export type Response =
+  | { type: "ready"; rules: Rules }
+  | { type: "ack"; id: string; ok: boolean; message: string }
+  | { type: "saves"; saves: Save[] }
+  | State;
