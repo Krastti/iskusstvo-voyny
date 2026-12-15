@@ -573,3 +573,47 @@ dialog li {
   display: none;
 }
 .guide small { color:var(--muted) }
+
+/* Match setup and four-side observer HUD. */
+.side0 { --side: #84f5ce; }
+.side1 { --side: #ffc09d; }
+.side2 { --side: #8fd5ff; }
+.side3 { --side: #ff9eca; }
+.team-stat :is(.side2,.side3), .observer-side { color: var(--side); }
+dialog:has(#newForm), dialog:has(.log-generals) { width: min(760px, calc(100vw - 24px)); }
+.match-setup { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.match-summary { padding: 8px 0 2px; color: var(--muted); font-size: 13px; }
+.general-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 8px; }
+.general-card { border: 1px solid var(--border); border-left: 3px solid var(--side); background: #0c171c; padding: 8px 10px 9px; border-radius: 4px; }
+.general-card[hidden] { display: none; }
+.general-head { display: grid; grid-template-columns: 35px minmax(0,1fr); align-items: center; gap: 7px; }
+.general-head label { display: grid; gap: 2px; }
+.general-head label span { color: var(--side); font-size: 11px; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
+.general-head select { width: 100%; padding: 3px 6px; }
+.general-head [data-blazon] { display: grid; place-items: center; color: var(--side); }
+.blazon { vertical-align: middle; flex: none; }
+.general-text { display: grid; gap: 2px; padding-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.27; }
+.general-text b { color: var(--text); }
+.log-generals { margin-bottom: 10px; }
+.log-generals .blazon { width: 20px; height: 20px; }
+.sound-settings { display: grid; gap: 12px; }
+.sound-settings label { display: grid; grid-template-columns: 105px 1fr 40px; align-items: center; gap: 8px; }
+.sound-settings input { accent-color: var(--teal); }
+.sound-settings .mute { grid-template-columns: min-content auto; }
+#economy.economy-wide { gap: 2px; overflow-x: auto; min-width: 0; }
+.economy-wide .team-stat { padding-inline: 5px; gap: 6px; font-size: 12px; }
+.economy-wide .team-stat small { display: none; }
+.game-brand, .game-controls { flex-shrink: 0; }
+.field-info { max-width: min(370px, 62%); font-size: 12px; }
+#observer .observer-side { display: flex; align-items: flex-start; gap: 5px; padding: 3px 0; }
+.observer-side .blazon { width: 16px; height: 16px; }
+.observer-side small { color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; }
+@media (max-width: 700px) {
+  .match-setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .economy-wide .team-stat { flex-wrap: wrap; }
+  .economy-wide .team-stat b { width: 100%; }
+}
+@media (max-width: 450px) {
+  .general-grid { grid-template-columns: 1fr; }
+}
+.player-blazon { display: inline-block; flex: 0 0 16px; text-align: center; }

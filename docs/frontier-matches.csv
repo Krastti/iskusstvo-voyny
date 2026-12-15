@@ -1,0 +1,13 @@
+mode,layout,seed,size,version,attempt,profiles,ticks,winner,end,stops,rejections,trained
+watch,duel,42,128,1,0,kite/forge,15783,1,hq,1,0,106/83
+watch,duel,91,128,1,0,forge/kite,6602,0,hq,0,0,31/45
+watch,ffa,42,256,1,0,kite/forge/spark/bastion,18000,2,clock,8,0,75/85/73/26
+watch,ffa,91,256,1,0,forge/kite/bastion/spark,15718,0,hq,0,0,73/76/33/74
+watch,teams,42,256,1,0,kite/forge/spark/bastion,11087,0,hq,13,0,59/51/52/29
+watch,teams,91,256,1,0,forge/kite/bastion/spark,18000,0,clock,7,0,60/76/53/54
+play,duel,42,128,1,0,kite/forge,15783,1,hq,1,0,106/83
+play,duel,91,128,1,0,forge/kite,6602,0,hq,0,0,31/45
+play,ffa,42,256,1,0,kite/forge/spark/bastion,18000,2,clock,8,0,77/85/73/26
+play,ffa,91,256,1,0,forge/kite/bastion/spark,15718,0,hq,0,0,73/76/33/74
+play,teams,42,256,1,0,kite/forge/spark/bastion,11087,0,hq,13,0,59/51/52/29
+play,teams,91,256,1,0,forge/kite/bastion/spark,18000,0,clock,8,0,65/57/40/61
