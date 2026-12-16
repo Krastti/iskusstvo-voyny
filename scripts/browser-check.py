@@ -117,11 +117,11 @@ WebSocket.prototype.send = function(raw) {
 SCALE = 7.8
 
 
-def field_click(page, x, y, button="left", scale=SCALE):
+def field_click(page, x, y, button="left", scale=SCALE, *, center=None):
     """Project a tile centre onto the isometric ground; recover after keyboard focus changes."""
     rect = page.locator("#battle").bounding_box()
     tile = rect["height"] / (2 * scale)
-    cx, cy = page.evaluate("meter.home")
+    cx, cy = center if center is not None else page.evaluate("meter.home")
     px, py = rect["x"] + rect["width"] / 2, rect["y"] + rect["height"] / 2
     for _ in range(6):
         dx, dy = x - cx, y - cy

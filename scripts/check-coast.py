@@ -17,6 +17,7 @@ NAME = "Тест берега"
 
 def prepare(out):
     sys.path.insert(0, str(ROOT / "backend"))
+    from app.balance import BUILD_RADIUS
     from app.simulation import Game
     from app.shipping import coast, landings, sea_route
     from app.storage import Store
@@ -24,16 +25,22 @@ def prepare(out):
     database = out / "coast.sqlite3"
     if database.exists():
         raise FileExistsError("Use a new empty directory for a new test")
-    game = Game(dict(layout="pairs", seed=1))
+    game = Game(dict(layout="pairs", seed=42))
     geo = game.geo
-    dock = next(p for p in geo.around(game.board.homes[0], 60)
-                if coast(game, p) and p not in game.blocks and geo.preserves_access(p, game.blocks)
+    # The old seed's nearest coast is outside the first HQ service area.
+    home = game.board.homes[0]
+    dock = next(p for p in geo.around(home, 46)
+                if geo.square_distance(home, p) <= BUILD_RADIUS[geo.size]**2
+                and coast(game, p) and p not in game.blocks and geo.preserves_access(p, game.blocks)
                 and sum(q not in game.blocks for q in geo.adj[p]) >= 2)
-    for u in game.own(0):
-        if u.unit:
-            u.pos = next(p for p in geo.around(dock, 3) if p != dock and p not in game.blocks
-                         and p not in {a.pos for a in game.actors.values()}
-                         and geo.route(p, dock, game.blocks, adjacent=True) is not None)
+    # Put the worker selected by the idle-worker button at the free shoreline.
+    # Otherwise this controlled cluster can trap the builder behind its own passengers.
+    group = sorted((u for u in game.own(0) if u.unit), key=lambda u: (u.kind != "worker", u.id))
+    for index, u in enumerate(group):
+        plots = geo.adj[dock] if not index else geo.around(dock, 5)
+        u.pos = next(p for p in plots if p != dock and p not in game.blocks
+                     and p not in {a.pos for a in game.actors.values()}
+                     and geo.route(p, dock, game.blocks, adjacent=True) is not None)
     game.teams[0].wood = 250
     dest = next(p for p in geo.around(dock, 45) if geo.dist(dock, p) >= 40 and coast(game, p)
                 and landings(game, p, game.blocks, 2) and len(sea_route(geo, game.sea, dock, p)) >= 45)
@@ -55,9 +62,8 @@ def verify(browser, out):
     def tile(pos):
         mini = page.locator("#mini").bounding_box()
         page.mouse.click(mini["x"]+(pos[0]+.5)*mini["width"]/256, mini["y"]+(pos[1]+.5)*mini["height"]/256)
-        # field_click projects relative to the camera centre; meter is our read-only probe.
-        page.evaluate("(pos)=>meter.home=pos", pos)
-        checks["field_click"](page, *pos)
+        # A new frame refreshes meter.home; the camera is now at the dock, not the HQ.
+        checks["field_click"](page, *pos, center=pos)
 
     assert page.evaluate("document.querySelector('.hud').getBoundingClientRect().right") <= 1366
     assert page.locator(".army-limit").is_visible()

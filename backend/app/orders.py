@@ -1,7 +1,7 @@
 """Only this module accepts commands. Validation precedes every debit or assignment."""
 
 from .balance import (
-    BARTER,
+    BARTER, BUILD_RADIUS, CAMPAIGN_NEEDS, CAMPAIGN_ONLY, SUPPORT,
     CHARGES,
     EXCHANGE_SECONDS,
     HIRE_SECONDS,
@@ -27,6 +27,7 @@ from .balance import (
     UPGRADES,
 )
 from .model import Command
+from .campaign import highlighted
 from .market import hiring_cell, plaza
 from .expeditions import fly, return_home, start_zone
 from .grid import bit
@@ -61,6 +62,9 @@ def spend(team, price):
 
 def cancel(game, side, building, index):
     team = game.teams[side]
+    if team.campaign and building.charge == "sun" and not building.queue and index is None:
+        building.charge = None
+        return "Готовый заряд списан, места освобождены. Материалы не возвращены"
     if building.remaining:
         kind, factor = building.kind, REFUND
         game.remove(building)
@@ -111,6 +115,25 @@ def execute(game, side: int, cmd: Command):
 
     if action not in ("cancel", "exchange", "hire", "recall"):
         require(not any(u.offline > game.tick for u in group), "Здание временно отключено")
+    if product in CAMPAIGN_ONLY:
+        require(team.campaign, "Нужна новая партия на Рубеже")
+    if team.campaign and action in ("research", "build"):
+        need = CAMPAIGN_NEEDS.get(product)
+        if need:
+            require(need in team.upgrades, f"Нужно исследование «{PRODUCTS[need].label}»")
+        if product == "coordination":
+            require(game.tick >= SUPPORT["unlock"] * game.hz, "Изучение доступно с 8:00")
+    if action == "support":
+        require(team.campaign and len(group) == 1 and obj.kind == "platform"
+                and not obj.remaining, "Выберите готовую артиллерию")
+        require("coordination" in team.upgrades, "Нужно исследование «Связь с дроном»")
+        require(not game.truce, "До 2:00 действует перемирие")
+        require(obj.ready <= game.tick, "Поддержка ещё не готова")
+        require(highlighted(game, side, dest), "Эту клетку не подсвечивает дружественный дрон")
+        obj.ready = game.tick + SUPPORT["cooldown"] * game.hz
+        game.support.append([side, dest])
+        game.notice(side, "Артиллерия: поддержка на подсвеченной клетке", dest)
+        return "Поддержка принята"
     if action == "sail":
         return sail(game, side, group, dest, require)
     if action in ("drone", "transport", "recall", "prepare", "activate"):
@@ -127,6 +150,10 @@ def execute(game, side: int, cmd: Command):
             require(product in CHARGES and CHARGES[product] in team.upgrades, "Сначала изучите эту ступень")
             require(not obj.charge and not obj.queue, "В шахте уже есть заряд")
             price = team.prices[product]
+            if team.campaign and product == "sun":
+                require(not team.sun_reserved(own), "У стороны уже есть ядерный заряд или его заказ")
+                pop, cap = team.capacity(own)
+                require(pop + price.pop <= cap, f"Нужно свободных мест в армии: {price.pop}")
             spend(team, price)
             obj.queue.append(dict(product=product, remaining=price.seconds * game.hz))
             return price.label + ": начата подготовка"
@@ -137,6 +164,8 @@ def execute(game, side: int, cmd: Command):
         require(game.geo.square_distance(obj.pos, dest) <= radius ** 2,
                 f"Вне границы: дальность {radius} кл. Укажите точку ближе или изучите дальность")
         start_zone(game, side, dest, obj.charge, obj.pos)
+        if team.campaign and obj.charge == "sun":
+            team.sun_uses += 1
         obj.charge = None
         return "Область отмечена"
     if action in ("exchange", "hire"):
@@ -254,6 +283,11 @@ def execute(game, side: int, cmd: Command):
                     "Оставьте торговую площадь свободной")
         require(dest not in game.board.bridges, "Нельзя строить на переправе")
         require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
+        if team.campaign and product != "hq":
+            radius = BUILD_RADIUS[game.board.size]
+            require(any(u.kind == "hq" and not u.remaining and u.offline <= game.tick
+                        and game.geo.square_distance(u.pos, dest) <= radius ** 2 for u in own),
+                    f"Вне зоны стройки: нужен свой действующий штаб в пределах {radius} кл.")
         require(
             dest not in game.blocks and all(u.pos != dest for u in game.actors.values()),
             "Клетка занята",

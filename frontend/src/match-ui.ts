@@ -10,12 +10,12 @@ export const layouts: Record<Layout, string> = {
 export const sideColors = ["#84f5ce", "#ffc09d", "#8fd5ff", "#ff9eca", "#dec1ff", "#f8e983", "#9cf078", "#ff8177"];
 export const generals = {
   spark: { name: "Искра", motto: "Раннее давление", color: "#ffc09d", mark: "M20 3 6 18h8L11 29l15-17h-9z", strength: "Захватывает инициативу лёгкими отрядами.", weakness: "Первый натиск может оставить базу без защиты.", reaction: "При угрозе штабу возвращает отряды на оборону." },
-  bastion: { name: "Бастион", motto: "Удержание позиций", color: "#84f5ce", mark: "M6 4h20v13l-10 10L6 17zM11 10h10v7l-5 5-5-5z", strength: "Строит экономику и держит сильную оборону.", weakness: "Даёт противнику время занять карту.", reaction: "Сначала защищает базу, затем контратакует собранными силами." },
-  kite: { name: "Коршун", motto: "Разведка и обход", color: "#8fd5ff", mark: "M3 9 14 13l2-7 2 7 11-4-7 10-6 7-6-7z", strength: "Исследует карту, вкладывается в обзор и рейсы.", weakness: "Рискует потерять лёгкие отряды вдали от базы.", reaction: "Встретив заслон, меняет маршрут." },
-  forge: { name: "Кузнец", motto: "Экономика и резерв", color: "#ff9eca", mark: "M4 8h24l-5 8h-6v6h6v5H9v-5h5v-6H9z", strength: "Рано строит склады, копит на исследования.", weakness: "Поздно выходит в наступление.", reaction: "После потерь восполняет рабочих и заново собирает силы." },
-  reactor: { name: "Реактор", motto: "Поздняя технология", color: "#dec1ff", mark: "M16 3 28 10v12l-12 7-12-7V10zm0 7-6 4v5l6 4 6-4v-5z", strength: "Держит запас золота и нефти под поздние исследования.", weakness: "Поначалу меньше средств для армии.", reaction: "При угрозе штабу тратит часть резерва на оборону." },
+  bastion: { name: "Бастион", motto: "Удержание позиций", color: "#84f5ce", mark: "M6 4h20v13l-10 10L6 17zM11 10h10v7l-5 5-5-5z", strength: "Укрепляет штаб, строит вышки и вторую базу у залежей.", weakness: "Даёт противнику время занять карту.", reaction: "Сначала защищает базу, затем контратакует собранными силами." },
+  kite: { name: "Коршун", motto: "Разведка и обход", color: "#8fd5ff", mark: "M3 9 14 13l2-7 2 7 11-4-7 10-6 7-6-7z", strength: "Разведывает проходы и открывает артиллерию для контроля центра.", weakness: "Рискует потерять лёгкие отряды вдали от базы.", reaction: "Встретив заслон, меняет маршрут." },
+  forge: { name: "Кузнец", motto: "Экономика и резерв", color: "#ff9eca", mark: "M4 8h24l-5 8h-6v6h6v5H9v-5h5v-6H9z", strength: "Строит склады, осваивает новые штабы и связь с дроном.", weakness: "Поздно выходит в наступление.", reaction: "После потерь восполняет рабочих и заново собирает силы." },
+  reactor: { name: "Реактор", motto: "Поздняя технология", color: "#dec1ff", mark: "M16 3 28 10v12l-12 7-12-7V10zm0 7-6 4v5l6 4 6-4v-5z", strength: "Держит запас золота и нефти под поздние исследования.", weakness: "Берегёт три места в армии под заряд.", reaction: "При угрозе штабу тратит часть резерва на оборону." },
   cedar: { name: "Кедр", motto: "Много обычных отрядов", color: "#f8e983", mark: "M16 2 7 12h4L4 22h9v7h6v-7h9l-7-10h4z", strength: "Вкладывается в древесину, склады и казармы.", weakness: "Позже осваивает дорогие технологии.", reaction: "Восполняет потери недорогими отрядами." },
-  granite: { name: "Гранит", motto: "Контроль торгового поста", color: "#9cf078", mark: "M5 10 16 3l11 7-5 16H10zM9 11l7 11 7-11-7-4z", strength: "Рано обрабатывает кристаллы и нанимает стрелков.", weakness: "Зависит от контроля торгового поста.", reaction: "Если пост потерян, собирает базовый отряд." },
+  granite: { name: "Гранит", motto: "Контроль торгового поста", color: "#9cf078", mark: "M5 10 16 3l11 7-5 16H10zM9 11l7 11 7-11-7-4z", strength: "Рано открывает кристаллы и золото для найма и содержания стрелков.", weakness: "Зависит от контроля торгового поста.", reaction: "Если пост потерян, собирает базовый отряд." },
   amber: { name: "Янтарь", motto: "Золото и элита", color: "#ff8177", mark: "M16 2 28 16 16 30 4 16zm0 8-5 6 5 6 5-6z", strength: "Выходит в золотодобычу и готовит элитные отряды.", weakness: "Дорогие отряды требуют надёжных поставок золота.", reaction: "При нехватке золота переходит на дешёвые силы." },
 } satisfies Record<Profile, Record<string, string>>;
 
@@ -25,7 +25,7 @@ export const sideCount = (layout?: Layout) => layout === "pairs" || layout === "
 export const teamMode = (layout?: Layout) => layout === "pairs" || layout === "teams";
 export const profileFor = (options: Options, side: number): Profile =>
   options.profiles?.[side] ?? (side === 1 ? options.opponent : side === 0
-    ? options.opponent === "spark" ? "bastion" : "spark"
+    ? options.opponent === "bastion" ? "spark" : "bastion"
     : defaults[side] ?? "forge");
 
 export function blazon(profile: Profile) {
@@ -66,7 +66,7 @@ export function updateRecruit(form: HTMLFormElement, watch: boolean) {
     : (count === 8 ? "256 × 256 · морские маршруты" : four ? "128 × 128" : map.value === "frontier" ? "80 × 80" : "64 × 64") + " · " +
       (teamMode(mode) ? "Союзники делятся обзором и побеждают вместе." : count > 2 ? count + " независимых сторон." : "Две стороны.");
   if(!scenario) form.querySelector("#matchSummary")!.textContent +=
-    " Перемирие 2:00." + (map.value==="frontier" ? " Лес, пустыня, нефть и торговый пост." : " Классическая карта: железо и кристаллы.");
+    (count === 8 ? " Лимит 60:00." : " Лимит 30:00.") + " Перемирие 2:00." + (map.value==="frontier" ? " Лес, пустыня, нефть и торговый пост." : " Классическая карта: железо и кристаллы.");
   for (const card of Array.from(form.querySelectorAll<HTMLElement>("[data-general]"))) {
     const i = Number(card.dataset.general);
     card.hidden = !!scenario || i >= count;
@@ -76,6 +76,7 @@ export function updateRecruit(form: HTMLFormElement, watch: boolean) {
     if (select) {
       select.disabled = card.hidden;
       const p = select.value as Profile, g = generals[p];
+      card.style.setProperty("--crest", g.color);
       card.querySelector("[data-blazon]")!.innerHTML = blazon(p);
       card.querySelector("[data-profile-copy]")!.innerHTML = `<b>${g.motto}</b><span><b>Сила:</b> ${g.strength}</span><span><b>Риск:</b> ${g.weakness}</span><span><b>Реакция:</b> ${g.reaction}</span>`;
     } else {

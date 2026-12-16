@@ -1,8 +1,20 @@
 """One authoritative rulebook. Times in game seconds, five material wallets."""
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 
-VERSION = "local-6"
+VERSION = "local-7"
+ISLAND_LIMIT = 60 * 60
+BUILD_RADIUS = {80: 14, 128: 18, 256: 32}
+HQ_PERIOD, HQ_ORE, HQ_WOOD = 60, 20, 8
+UPKEEP_PERIOD = 30
+UPKEEP = {"heavy": 2, "shooter": 1}
+UNPAID_PERCENT = 60
+SUN_SLOTS = 3
+SUN_STEP = dict(ore=32, crystal=10, oil=8)
+# A late board action. It changes counters on highlighted tiles; there is no
+# projectile, trajectory, real-world equipment or continuous tracking.
+SUPPORT = dict(unlock=480, radius=2, points=44, cooldown=45)
 SIZE = 64
 LIMIT = 30 * 60
 MAX_POP = 100
@@ -13,7 +25,7 @@ INITIAL = (155, 55)
 SUPPLY = {"hq": 12, "house": 8, "factory": 0, "depot": 0, "lab": 0}
 NEW_BUILDINGS = ("academy", "well", "station", "airfield", "silo")
 SUPPLY.update(dict.fromkeys(NEW_BUILDINGS, 0))
-CIVIL_BUILDINGS = ("yard", "barracks", "tower", "port")
+CIVIL_BUILDINGS = ("yard", "barracks", "tower", "port", "platform")
 SUPPLY.update(dict.fromkeys(CIVIL_BUILDINGS, 0))
 MODERN_SUPPLY = dict(SUPPLY, hq=0, house=0, barracks=6)
 BASE_SLOTS = 8
@@ -21,7 +33,7 @@ START_WOOD = 90
 SHIPPING = dict(pickup=7, seats=8, speed=5)
 HELI_RADIUS = {80: 22, 128: 32, 256: 42}
 MINING = {"crystal": "gemcraft", "gold": "goldcraft"}
-YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks")
+YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks", "platform")
 # Guaranteed starting deposits stay separate: surface oil requires exploration.
 DEPOSITS = ("ore", "crystal", "wood", "gold")
 RESOURCES = (*DEPOSITS, "oil")
@@ -60,11 +72,13 @@ JOBS = {"hq": ("worker", "fortify", "carpentry", "carts"), "factory": UNITS[1:],
 UNITS += ("shooter",)  # Exclusive to the post, never a factory job.
 TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt",
         "reach1": "standard", "reach2": "reach1"}
-JOBS["academy"] = tuple(TECH)
-JOBS["yard"] = tuple(MINING.values())
+JOBS["academy"] = (*TECH, "coordination")
+JOBS["yard"] = (*MINING.values(), "charter")
+CAMPAIGN_ONLY = ("coordination", "charter", "platform")
+CAMPAIGN_NEEDS = dict(hq="charter", charter="gemcraft", coordination="drilling", platform="coordination")
 JOBS["port"] = ("ship",)
 UPGRADES += JOBS["yard"]
-UPGRADES += tuple(TECH)
+UPGRADES += JOBS["academy"]
 HARVEST_SECONDS, PACK, TOOL_BONUS = 3, 7, 3
 REPAIR_HP, REPAIR_COST = 8, 1
 FORTRESS_HP = 550
@@ -171,6 +185,10 @@ PRODUCTS = {
     "power": Price("Усиление", 75, 45, 40, "Отряды наносят на 2 урона больше за контакт."),
 }
 PRODUCTS.update(
+    charter=Price("Новые штабы", 55, 14, 45, "Разрешает основать ещё один штаб вне зоны первой базы.", wood=28),
+    coordination=Price("Связь с дроном", 60, 30, 55, "С 8:00 открывает артиллерию. Нужны бурение и золото.", gold=14),
+    platform=Price("Артиллерия", 85, 25, 45, "Поздняя поддержка только на подсвеченных дроном клетках.",
+                   280, wood=24, gold=14),
     yard=Price("Строительный двор", 40, 0, 27, "Открывает исследования добычи и сложные здания.", 330, wood=35),
     barracks=Price("Казармы", 0, 0, 32, "Добавляют шесть мест в личной армии.", 360, wood=48, gold=28),
     tower=Price("Сторожевая вышка", 18, 0, 22, "Обзор до 15 клеток, прикрытие до 6. Хребты закрывают обзор.",
@@ -227,9 +245,18 @@ ORDERS = {
 }
 
 
+@lru_cache(maxsize=32)
+def campaign_products(uses):
+    base = MODERN_PRODUCTS["sun"]
+    extra = {key: getattr(base, key) + step * uses for key, step in SUN_STEP.items()}
+    return {**MODERN_PRODUCTS, "sun": replace(base, pop=SUN_SLOTS, **extra)}
+
+
 def rules():
     return dict(
         products={name: vars(item) for name, item in PRODUCTS.items()},
+        campaign=dict(requires=CAMPAIGN_NEEDS, support=SUPPORT, upkeep=UPKEEP,
+                      period=UPKEEP_PERIOD, unpaid=UNPAID_PERCENT, income=[HQ_ORE, HQ_WOOD, HQ_PERIOD]),
         modernProducts={name: vars(item) for name, item in MODERN_PRODUCTS.items()},
         supply=SUPPLY,
         modernSupply=dict(MODERN_SUPPLY, hq=BASE_SLOTS),

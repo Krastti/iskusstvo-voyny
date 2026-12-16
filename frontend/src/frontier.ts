@@ -66,6 +66,7 @@ export function postPanel(s: State, rules: Rules, opened: boolean, playing: bool
     : team.crystal < price.crystal ? "Не хватает кристаллов: " + (price.crystal - team.crystal) : "";
   const hire = `<button data-ui="hire" ${disabled(why)}>${icon("shooter")} Нанять стрелка
     <small>${icon("ore",14)} ${price.ore} · ${icon("crystal",14)} ${price.crystal} · мест: ${price.pop}</small>
+    ${team?.campaign ? `<small>Содержание: ${rules.campaign.upkeep.shooter} зол. / ${rules.campaign.period} с</small>` : ""}
     ${hint(why)}</button>`;
   return summary + `<div class="deals"><span>Удерживайте ${seconds} с · Обмен раз в ${rules.market.wait} с</span>${offers}${hire}</div>`;
 }
@@ -73,6 +74,11 @@ export function postPanel(s: State, rules: Rules, opened: boolean, playing: bool
 export function alerts(s: State, rules: Rules, playing: boolean) {
   const warnings = s.effects.map(e => `<button data-jump="${e.pos}" class="alarm">${icon(e.kind)} ${rules.products[e.kind].label} · ${eta(s,e.end)} с</button>`);
   const t = s.teams[0];
+  if (playing && t?.campaign && t.upkeep && (t.unpaid || t.gold < 2*t.upkeep)) {
+    const warning = t.unpaid ? `Содержание не оплачено · сила элиты ${rules.campaign.unpaid}%`
+      : `Мало золота · через ${eta(s,t.upkeepDue)} с нужно ${t.upkeep}`;
+    warnings.push(`<span class="pay-warning">${icon("gold")} ${warning}</span>`);
+  }
   if (playing && t?.flight) {
     const trip = t.flight;
     const people = trip.passengers.map(u => rules.products[u.kind].label + " №" + u.id).join(", ");
@@ -128,12 +134,26 @@ export function landing(s: State, [x, y]: Point, count: number, ship = false) {
 
 export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: Set<number>) {
   if (e.offline) return `<p>Временно отключено · ${eta(s,e.offline)} с</p>`;
+  if (t.campaign && e.kind === "hq") {
+    const [ore, wood, seconds] = rules.campaign.income;
+    return `<small class="rule-note">Зона стройки: ${t.buildRadius} кл. · Доход стороны за ${seconds} с: ${icon("ore")} +${ore} ${icon("wood")} +${wood}. Не суммируется.</small>`;
+  }
+  if (t.campaign && e.kind === "platform") {
+    const spec = rules.campaign.support;
+    const wait = eta(s, e.available ?? 0);
+    const why = wait ? `Подготовка ещё ${wait} с` : !t.marks.length ? "Запросите обзор на станции дронов" : "";
+    const marks = t.marks.map(m => `<button data-jump="${m.pos}">${icon("station")} К метке · ${eta(s,m.end)} с</button>`);
+    return `<button data-ability="support" ${disabled(why)}><b>${icon("platform")} Поддержка</b>
+      <small>Только в подсветке дрона · ${spec.points} очков · радиус ${spec.radius} · пауза ${spec.cooldown} с</small>${hint(why)}</button>${marks.join("")}`;
+  }
   if (e.charge) {
     const spec = rules.areas[e.charge];
     const why = s.tick < s.truceUntil ? "Перемирие до 2:00" : "";
     return `<button data-ability="activate" ${disabled(why)}><b>${icon(e.charge)} ${rules.products[e.charge].label} · Указать область</b>
-      <small>Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>`;
+      <small>Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>` +
+      (t.campaign && e.charge === "sun" ? `<button data-cancel="">Отменить заряд · +${t.sunPrice.pop} места<small>Без возврата ресурсов</small></button>` : "");
   }
+  if (e.kind === "silo" && t.campaign) return `<small class="rule-note">Дальность: ${t.radius} кл. · Применений: ${t.sunUses}. Один ядерный заряд на сторону.</small>`;
   if (e.kind === "silo") return `<small>Дальность: ${t.radius} кл. · Улучшения в исследовательском центре</small>`;
   if (e.kind === "well") return `<p>${icon("oil")} ${rules.products.well.description}</p>`;
   if (e.kind === "tower") {

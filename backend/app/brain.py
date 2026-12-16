@@ -78,11 +78,16 @@ class Commander(ModernPolicy):
         self.built = [u for u in self.structures if u["progress"] == 1 and not u.get("offline")]
         self.base = next((u for u in self.built if u["kind"] == "hq"), None)
         self.home = self.position(self.base) if self.base else homes[side]
-        starts = [homes[s] for s in rivals]
+        self.campaign = self.team.get("campaign", False)
+        starts = [homes[s] for s in rivals if homes[s] >= 0]
+        if self.campaign:
+            starts = [m["pos"] for m in view["remembered"] if m["side"] in rivals]
         self.foe = min(starts, key=lambda p: self.geo.dist(p, self.home), default=self.home)
         self.funds = [self.team[k] for k in RESOURCES]
         self.modern = view["generator"] >= 5
         self.prices = rules.MODERN_PRODUCTS if self.modern else PRODUCTS
+        if self.campaign:
+            self.prices = rules.campaign_products(self.team["sunUses"])
         self.pioneer = view["generator"] >= 3 and profile in ("kite", "forge")
         self.upgrades = self.team["upgrades"] + [t["product"] for u in self.built for t in u["queue"]]
         self.occupied = {self.position(u) for u in view["entities"]}
@@ -108,6 +113,8 @@ class Commander(ModernPolicy):
         self.mem["bases"] = list(dict.fromkeys(self.cores + known))
         if self.mem["bases"]:
             self.foe = min(self.mem["bases"], key=lambda p: self.geo.dist(p, self.home))
+        elif self.campaign:
+            self.foe = self.explore_sector()
         else:
             # Search unexplored ground after discovering that the original base is gone.
             unseen = [
@@ -350,6 +357,9 @@ class Commander(ModernPolicy):
             and (not self.view["post"] or self.geo.square_distance(
                 p, self.view["post"]["pos"]) > POST_RADIUS ** 2)
             and self.view["fog"][p] == "2"
+            and (not self.campaign or kind == "hq" or any(
+                u["kind"] == "hq" and self.geo.square_distance(self.position(u), p) <= self.team["buildRadius"]**2
+                for u in self.built))
             and (kind == "port" or self.geo.dist(p, anchor) >= 2)
             and (kind != "port" or any(q in self.view["sea"] for q in self.geo.adj[p]))
             and all(self.geo.dist(p, self.position(u)) > 1 for u in self.structures)
@@ -362,6 +372,9 @@ class Commander(ModernPolicy):
                 and self.geo.route(self.position(worker), p, self.blocks, adjacent=True) is not None
             ):
                 self.orders.append(self.command("build", [worker], p, product=kind))
+                if self.campaign:
+                    # Later workers in this batch already see the new foundation.
+                    self.blocks.add(p)
                 self.afford(kind, True)
                 return True
         return False

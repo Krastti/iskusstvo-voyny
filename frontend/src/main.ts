@@ -4,6 +4,8 @@ import { audio } from "./audio";
 import { icon } from "./icons";
 import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, teamMode, updateRecruit } from "./match-ui";
 import { alerts, coord, eligible, facility, inPlaza, landing, modern, postPanel, products, research, shipping } from "./frontier";
+import { activeBases, insideZone, litCell } from "./board";
+import { drawStandards, mapPoint } from "./alliances";
 import { Battlefield } from "./scene";
 import type {
   Building,
@@ -54,7 +56,7 @@ const clock = (s: number) =>
 const basic: Building[] = ["hq", "depot", "house", "factory", "lab"];
 const advanced: Building[] = ["academy", "well", "station", "airfield", "silo"];
 const modernBasic: Building[] = ["hq", "depot", "factory", "yard", "tower"];
-const modernAdvanced: Building[] = [...advanced, "lab", "barracks", "port"];
+const modernAdvanced: Building[] = [...advanced, "lab", "barracks", "port", "platform"];
 const needsYard = new Set<Product>(["academy", "lab", "station", "airfield", "silo", "well", "barracks"]);
 const builds = [...new Set([...basic, ...advanced, ...modernBasic, ...modernAdvanced])];
 const passengers = new Set<number>();
@@ -65,12 +67,12 @@ const queues: Record<string, Product[]> = {
   hq: ["worker", "fortify", "carpentry", "carts"],
   factory: ["scout", "guard", "runner", "medic", "heavy"],
   lab: ["armor", "power", "tools"],
-  academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2"],
+  academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2", "coordination"],
   silo: ["basic", "pulse", "sun"],
-  yard: ["gemcraft", "goldcraft"],
+  yard: ["gemcraft", "goldcraft", "charter"],
   port: ["ship"],
 };
-const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft"]);
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft", "charter", "coordination"]);
 const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
 const materials: Resource[] = ["ore", "crystal", "wood", "gold", "oil"];
 const available = (s: State) => materials.slice(0, s.generator >= 3 ? 5 : s.generator >= 2 ? 4 : 2);
@@ -230,6 +232,7 @@ function disarm() {
   build = null;
   scene?.preview(null, null, false);
   scene?.boundary(null);
+  scene?.construction(false);
 }
 function showMenu() {
   audio.leave();
@@ -320,6 +323,9 @@ function matchMenu() {
     `<h2>Меню матча</h2><p class="muted">Seed: ${state?.options.seed}</p><div class="dialog-actions"><button class="primary" data-ui="close">К полю</button><button data-ui="save">Сохранить</button><button data-ui="settings">Настройки</button><button data-ui="help">Как играть</button>${state && canControl(state) ? '<button data-ui="surrender">Сдаться</button>' : ""}<button data-ui="leave">В главное меню</button></div>`,
   );
 }
+function insignia(s: State, side?: number) {
+  return side == null ? "" : `<span class="event-seal" style="--army:${sideColors[s.alliances[side]]}">${blazon(profileFor(s.options,side))}</span>`;
+}
 function aiLog() {
   if (state?.options.mode !== "watch") return;
   const s = state;
@@ -336,8 +342,8 @@ function aiLog() {
       lines
         .map((n) =>
           n.pos
-            ? `<button data-ai-event="${n.id}">${clock(n.tick / state!.hz)} · ${esc(n.text)}</button>`
-            : `<p>${clock(n.tick / state!.hz)} · ${esc(n.text)}</p>`,
+            ? `<button data-ai-event="${n.id}">${insignia(s,n.commander)}${clock(n.tick / state!.hz)} · ${esc(n.text)}</button>`
+            : `<p>${insignia(s,n.commander)}${clock(n.tick / state!.hz)} · ${esc(n.text)}</p>`,
         )
         .join("") || "<p>Подходящих событий пока нет.</p>"
     }</div><div class="dialog-actions">${back}</div>`,
@@ -388,13 +394,16 @@ function label(k: Entity["kind"] | Product) {
     ? names[k] : esc(products(state,rules)?.[k]?.label ?? k);
 }
 function productButton(k: Product, e: Entity) {
-  const p = products(state,rules)[k];
+  const owner = state?.teams[0];
+  const p = k === "sun" && owner?.campaign ? owner.sunPrice : products(state,rules)[k];
+  if (!owner?.campaign && ["platform", "charter", "coordination"].includes(k)) return "";
   if (!p || !state || (state.generator < 2 && (p.gold || p.wood))) return "";
   const b = builds.includes(k as Building), u = isUpgrade(k), t = state.teams[0];
   if (!t) return "";
   const missing = materials.find(r => t[r] < p[r]);
   const charge = k in rules.charges;
-  const need = k === "well" ? "drilling" : charge ? rules.charges[k as Charge] : u ? rules.tech[k] : null;
+  const campaignNeed = t.campaign && rules.campaign.requires[k];
+  const need = campaignNeed || (k === "well" ? "drilling" : charge ? rules.charges[k as Charge] : u ? rules.tech[k] : null);
   if (k === "port" && !state.sea?.length) return "";
   const latest = modern(state);
   const missingResearch = latest && (p.gold && !t.upgrades.includes("goldcraft") ? "goldcraft"
@@ -405,6 +414,8 @@ function productButton(k: Product, e: Entity) {
     : missingResearch ? "Сначала: " + label(missingResearch)
     : k === "ship" && (e.shipReady || t.ship?.port === e.id || e.queue.length) ? "Судно уже заказано"
     : need && !t.upgrades.includes(need) ? "Нужно: " + label(need)
+    : k === "coordination" && state.tick < rules.campaign.support.unlock*state.hz ? "Доступно с " + clock(rules.campaign.support.unlock)
+    : k === "sun" && t.sunReserved ? "Места уже заняты зарядом"
     : charge && e.queue.length ? "Идёт подготовка"
     : u && (t.upgrades.includes(k) ||
        state.entities.some(i => i.side === 0 && i.queue.some(q => q.product === k)))
@@ -413,10 +424,13 @@ function productButton(k: Product, e: Entity) {
     : !b && e.queue.length >= rules.maxQueue ? "Очередь заполнена"
     : p.pop > 0 && t.pop + p.pop > t.cap ? latest ? "Нет мест в армии" : "Нужно жильё" : "";
   const price = materials.filter(r => p[r]).map(r => stock(r,p[r])).join(" ");
+  const slots = latest && p.pop ? ` · мест: ${p.pop}` : "";
+  const fee = t.campaign && rules.campaign.upkeep[k];
   const seconds = b && t.upgrades.includes("carpentry") ? p.seconds / 2 : p.seconds;
   return `<button data-product="${k}" title="${label(k)} · ${esc(p.description)}${reason ? " · " + reason : ""}"
     ${reason ? "disabled" : ""} class="${build === k ? "armed" : ""}">
-    <b>${icon(k)} ${k === "academy" ? "Исслед. центр" : label(k)}</b><small>${price} · ${seconds} с</small>
+    <b>${icon(k)} ${k === "academy" ? "Исслед. центр" : label(k)}</b><small>${price} · ${seconds} с${slots}</small>
+    ${fee ? `<small>Содержание: ${fee} зол. / ${rules.campaign.period} с</small>` : ""}
     ${reason ? `<small class="reason">${reason}</small>` : ""}</button>`;
 }
 function tradeButtons(s: State) {
@@ -433,11 +447,12 @@ function tradeButtons(s: State) {
 }
 function wallet(t:Team, i:number, s:State) {
   const watch = spectator(s);
+  const payroll = t.campaign && t.upkeep ? `<small class="payroll${t.unpaid?" late":""}">−${t.upkeep}/${rules.campaign.period}с${t.unpaid?" !":""}</small>` : "";
   const items = available(s).map((k,j) => `<span class="wallet-item ${k}" title="${names[k]} · За минуту: +${t.income[j]}">
-    ${icon(k,watch ? 15:20)} <span>${watch ? "" : `<small>${names[k]}</small>`}<b>${t[k]}</b>${watch ? "" : `<small class="rate">+${t.income[j]}/м</small>`}</span></span>`);
+    ${icon(k,watch ? 15:20)} <span>${watch ? "" : `<small>${names[k]}</small>`}<b>${t[k]}</b>${k==="gold" ? payroll : ""}${watch ? "" : `<small class="rate">+${t.income[j]}/м</small>`}</span></span>`);
   const reserved = t.reserved ?? 0, free = Math.max(0, t.cap - t.pop);
   const army = modern(s)
-    ? `<span class="army-limit" title="Бойцы: ${t.pop-reserved}. В очередях: ${reserved}. Свободно: ${free} из ${t.cap}.">${icon("people")} ${watch ? t.pop + "/" + t.cap : "Армия " + (t.pop-reserved) + " · в очереди " + reserved + " · свободно " + free}</span>`
+    ? `<span class="army-limit" title="Бойцы: ${t.pop-reserved}. Резерв очередей и зарядов: ${reserved}. Свободно: ${free} из ${t.cap}.">${icon("people")} ${watch ? t.pop + "/" + t.cap : "Армия " + t.pop + "/" + t.cap + (reserved ? " · резерв " + reserved : "") + (t.sunReserved ? " (заряд " + t.sunPrice.pop + ")" : "")}</span>`
     : `<span title="Население: занято / доступно">${icon("people")} ${t.pop}/${t.cap}</span>`;
   return `<div class="team-stat">${watch ? `<b class="side${i}">${i+1} · ${esc(t.name)}</b>` : ""}
       ${items.join("")}${army}
@@ -485,7 +500,8 @@ function render() {
     s.result
       ? 'Матч окончен. <button data-ui="result">Показать итог</button>'
       : order === "build" && build
-        ? `Размещение: ${label(build)}. ЛКМ подтвердить · Esc отменить`
+        ? `${label(build)} · ${s.teams[0]?.campaign ? build === "hq" ? "Новая база вне зоны разрешена" : "Зелёная граница: " + s.teams[0].buildRadius + " кл. от штаба" : "ЛКМ подтвердить"} · Esc отменить`
+        : order === "support" ? "Выберите клетку в бирюзовой подсветке дрона · Esc отменить"
         : order === "drone" ? "Обзор: ЛКМ или ПКМ по карте · Esc отменить"
         : order === "activate" ? `ЛКМ или ПКМ по видимой области · Дальность ${s.teams[0]?.radius} кл. · Esc отменить`
         : order === "transport" || order === "sail" ? "Высадка: ЛКМ или ПКМ по зелёной метке · Esc отменить"
@@ -493,7 +509,7 @@ function render() {
           ? `Укажите цель: ${order === "advance" ? "движение с атакой" : order === "patrol" ? "патруль" : "точка сбора"} · Esc отменить`
           : s.options.mode === "play" && s.eliminated.includes(0)
             ? "Вы выбыли. Матч продолжается в режиме наблюдения."
-            : s.options.mode === "watch" ? "WASD · камера Колесо · зум Мини-карта · переход"
+            : s.options.mode === "watch" ? "WASD · камера Отдалить до упора · альянсы"
             : workerSelected
               ? "ПКМ по источнику: добывать · ПКМ по земле: идти"
               : !selected.length && truce(s)
@@ -502,6 +518,7 @@ function render() {
   );
   E("ordersLabel").textContent = spectator(s) ? "СТОРОНЫ МАТЧА" : "ПРИКАЗЫ";
   E("orders").hidden = spectator(s);
+  E("aiLog").hidden = s.options.mode !== "watch";
   if (spectator(s)) {
     const overview = s.teams
       .map((team, side) => {
@@ -516,10 +533,7 @@ function render() {
         return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${side+1} · ${esc(team?.name)}</b>${teamMode(s.options.layout) ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
       })
       .join("");
-    html(
-      "observer",
-      overview + (s.options.mode === "watch" ? '<button data-ui="aiLog">Решения ИИ</button>' : ""),
-    );
+    html("observer", overview);
   }
   html(
     "events",
@@ -528,8 +542,8 @@ function render() {
       .reverse()
       .map((n) =>
         n.pos
-          ? `<button data-event="${n.id}"><time>${clock(n.tick / s.hz)}</time>${esc(n.text)}</button>`
-          : `<p class="event"><time>${clock(n.tick / s.hz)}</time>${esc(n.text)}</p>`,
+          ? `<button data-event="${n.id}"><time>${clock(n.tick / s.hz)}</time>${insignia(s,n.commander)}${esc(n.text)}</button>`
+          : `<p class="event"><time>${clock(n.tick / s.hz)}</time>${insignia(s,n.commander)}${esc(n.text)}</p>`,
       )
       .join("") || '<span class="muted">Нет событий</span>',
   );
@@ -602,7 +616,7 @@ function canBuild(p: Point) {
   if (!state || !worker) return false;
   const goal = cell(p);
   if (
-    state.fog[goal] !== "2" ||
+    state.fog[goal] !== "2" || !insideZone(state, build, p) ||
     (build === "port" && !adjacent(goal).some(q => state!.sea?.includes(q))) ||
     inPlaza(state, p, rules) || state.walls.includes(goal) || state.bridges.includes(goal) ||
     state.entities.some((e) => cell(e.pos) === goal)
@@ -646,7 +660,7 @@ function bindField() {
   // Standard RTS right-click and the prompted left-click confirm the same order.
   // Never silently cancel it or pick a different group of moving passengers.
   function confirmAbility(pos: Point): boolean {
-    if (order !== "drone" && order !== "transport" && order !== "sail" && order !== "activate") return false;
+    if (order !== "drone" && order !== "transport" && order !== "sail" && order !== "activate" && order !== "support") return false;
     const source = owned()[0], team = state?.teams[0];
     if (!source || !state || !team) {
       disarm();
@@ -666,6 +680,10 @@ function bindField() {
         : marine ? "Для высадки нужен свободный берег." : "Нет места для группы. Выберите свободную сушу.");
       return true;
     }
+    if (order === "support" && !litCell(state, team, pos)) {
+      say("Клетка без подсветки. Выберите область активного дружественного дрона.");
+      return true;
+    }
     if (order === "activate") {
       const d = Math.hypot(source.pos[0] - pos[0], source.pos[1] - pos[1]);
       if (d > team.radius || fog !== "2") {
@@ -682,12 +700,20 @@ function bindField() {
   let clickAt = 0,
     lastId = 0;
   canvas.addEventListener("pointerdown", (e) => {
+    if (scene?.overview && state) {
+      if (e.button === 0) {
+        const pos = mapPoint(canvas.getBoundingClientRect(), state.size, e.clientX, e.clientY);
+        if (pos) { scene.center(pos); scene.zoom(1.12); }
+      }
+      return;
+    }
     if (e.button === 0) {
       drag = [e.clientX, e.clientY];
       canvas.setPointerCapture(e.pointerId);
     }
   });
   canvas.addEventListener("pointermove", (e) => {
+    if (scene?.overview) {edge = [0,0]; return;}
     const pick = scene?.pick(e.clientX, e.clientY);
     const object = state?.entities.find((i) => i.id === pick?.id);
     E("cursorCell").textContent = pick
@@ -738,7 +764,8 @@ function bindField() {
       if (order === "build" && build) {
         if (!canBuild(hit.pos)) {
           const terrain = describeCell(hit.pos);
-          say(state.fog[cell(hit.pos)]!=="2" ? "Сначала разведайте место стройки."
+          say(!insideZone(state,build,hit.pos) ? "Вне зоны стройки. Подведите рабочего ближе к действующему штабу."
+            : state.fog[cell(hit.pos)]!=="2" ? "Сначала разведайте место стройки."
             : terrain ? terrain + ": здесь нельзя строить."
             : hit.id ? "Клетка занята. Выберите свободное место."
             : "Рабочий не может подойти к этой клетке.");
@@ -829,6 +856,7 @@ function bindField() {
     ];
   });
   canvas.addEventListener("contextmenu", (e) => {
+    if (scene?.overview) {e.preventDefault();return;}
     e.preventDefault();
     if (order) {
       const pick = scene?.pick(e.clientX, e.clientY);
@@ -893,6 +921,7 @@ function bindField() {
     (e) => {
       e.preventDefault();
       scene?.zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12);
+      if (scene?.overview) { edge=[0,0]; drag=null; box.hidden=true; }
     },
     { passive: false },
   );
@@ -935,6 +964,9 @@ function frame(now: number) {
       y = (keys.has("KeyS") ? 1 : 0) - (keys.has("KeyW") ? 1 : 0) + edge[1];
     if (x || y) scene.pan(x * dt * 14, y * dt * 14);
   }
+  const chart = scene.overview;
+  E("field").classList.toggle("overview", chart);
+  if (!chart) drawStandards(E<HTMLCanvasElement>("standards"), state, scene, miniGround);
   if (now - lastMap < 90) return;
   lastMap = now;
   const c = E<HTMLCanvasElement>("mini")?.getContext("2d");
@@ -942,6 +974,7 @@ function frame(now: number) {
   const listener = scene.listener();
   audio.listen(state, listener.center, listener.scale);
   drawMini(c, state, scene);
+  if (chart) drawStandards(E<HTMLCanvasElement>("standards"), state, scene, miniGround);
 }
 const miniGround = document.createElement("canvas");
 let miniMatch = "", miniFog = "", miniTerrain: Uint8Array;
@@ -999,6 +1032,16 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
       c.arc((site.pos[0]+.5)*scale, (site.pos[1]+.5)*scale, (order === "transport" ? s.teams[0].heliRadius ?? 0 : s.teams[0].radius)*scale, 0, Math.PI*2);
       c.strokeStyle = "#ffde68";
       c.stroke();
+    }
+  }
+  if (s.teams[0]?.campaign) {
+    const circles = order === "build" && build !== "hq"
+      ? activeBases(s).map(e => ({pos:cell(e.pos),radius:s.teams[0]!.buildRadius}))
+      : order === "support" || owned()[0]?.kind === "platform" ? s.teams[0].marks : [];
+    c.strokeStyle = order === "build" ? "#b3ff7e" : "#6afff8";
+    for (const mark of circles) {
+      const [x,y]=coord(s,mark.pos);
+      c.beginPath(); c.arc((x+.5)*scale,(y+.5)*scale,mark.radius*scale,0,Math.PI*2); c.stroke();
     }
   }
   for (const e of s.effects) {
@@ -1186,6 +1229,7 @@ document.addEventListener("click", (e) => {
     if (builds.includes(k as Building)) {
       order = "build";
       build = k as Building;
+      scene?.construction(k !== "hq");
       render();
     } else if (own[0])
       issue(k in rules.charges ? "prepare" : isUpgrade(k) ? "research" : "train", [own[0].id], {

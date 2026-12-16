@@ -2,7 +2,8 @@
 
 from collections import defaultdict
 
-from .balance import BUILDINGS, PRODUCTS
+from .balance import BUILDINGS, PRODUCTS, UNPAID_PERCENT, UPKEEP
+from .campaign import flash
 from .economy import service
 from .grid import bit
 from .model import tower_sight
@@ -25,6 +26,8 @@ def magnitude(actor, target, teams):
         strength += 4
     if actor.kind == "guard" and target.kind == "runner":
         strength += 5
+    if actor.kind in UPKEEP and teams[actor.side].unpaid:
+        strength = strength * UNPAID_PERCENT // 100
     return -max(1, strength)
 
 
@@ -89,6 +92,8 @@ def contacts(game):
             changes[chosen.id] += magnitude(actor, chosen, game.teams)
             actor.ready = game.tick + round(rules.cooldown * game.hz)
             actor.last_hit, actor.hit_pos = game.tick, chosen.pos
+            style = "heal" if support else "melee" if actor.kind in ("runner", "guard") else "ranged"
+            actor.hit_audience = flash(game, style, chosen.pos, side, actor.pos)
     return engaged, changes
 
 
@@ -107,6 +112,7 @@ def resolve_contacts(game, changes):
             continue
         if target.unit:
             game.teams[target.side].stats["lost"] += 1
+            flash(game, "fall", target.pos, target.side)
         game.notice(target.side, "Потеря: " + PRODUCTS[target.kind].label, target.pos)
         game.remove(target)
 
