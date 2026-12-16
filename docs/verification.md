@@ -94,7 +94,9 @@
 
 ## Сборка и границы проверки
 
-**311 pytest и 30 тестов Node.js 24.24.0** прошли; production-сборка TypeScript и Vite готова. Есть предупреждения о совместимости Starlette с httpx и размере пакета Vite. В облачной машине нет Docker-демона. Локальные проверки с nginx, Uvicorn, браузером и SQLite не заменяют сборку контейнеров. Её проверяет отдельное задание `compose` в [GitHub Actions](../.github/workflows/check.yml) на коммите PR. Физические компьютеры в разных сетях, Windows PowerShell, Radmin VPN и звук на пользовательском устройстве здесь не проверялись.
+**322 pytest и 32 теста Node.js 24.24.0** прошли; production-сборка TypeScript и Vite готова. Есть предупреждения о совместимости Starlette с httpx и размере пакета Vite. После включения [сетевого патча #9](https://github.com/Krastti/iskusstvo-voyny/pull/9) прогон повторён. Через «Играть по сети» из главного меню проверены переход к созданию комнаты, отказ для неполного приглашения, вход по ссылке, дуэль, 2×2 и четыре пары на 196×196. [Инструкция для сети](LAN.md).
+
+В облачной машине нет Docker-демона. Локальные проверки с nginx, Uvicorn, браузером и SQLite не заменяют сборку контейнеров. Её проверяет отдельное задание `compose` в [GitHub Actions](../.github/workflows/check.yml) на коммите PR. Физические компьютеры в разных сетях, Windows PowerShell, Radmin VPN и звук на пользовательском устройстве здесь не проверялись.
 
 ## Как повторить
 
@@ -126,5 +128,6 @@ SITE=http://127.0.0.1:8080 MAP_SEED=91 python3 scripts/check-fps.py
 # На тестовом LAN-сервере с LAN_IP=127.0.0.2:
 $py scripts/check-lan-ws.py
 $py scripts/check-lan-ws.py --eight
-python3 scripts/check-lan-browser.py /tmp/world-lan
+# Одновременно запустите сайт одиночной игры на 127.0.0.1:8080
+python3 scripts/check-lan-browser.py /tmp/world-lan --from-menu
 ```

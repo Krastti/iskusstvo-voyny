@@ -1,0 +1,13 @@
+# Share the network project and its concrete port bindings with compose.lan.yaml.
+name: iskusstvo-voyny-lan
+services:
+  backend:
+    extends:
+      file: compose.lan.yaml
+      service: backend
+    environment:
+      RTS_LAN_MODE: radmin
+  web:
+    extends:
+      file: compose.lan.yaml
+      service: web

@@ -24,7 +24,7 @@ export const menu = `
 <header class="brand"><span class="emblem">◈</span> ИСКУССТВО ВОЙНЫ <span class="brand-detail">ЛОКАЛЬНАЯ СТРАТЕГИЯ</span></header>
 <div class="menu-content"><p class="eyebrow"><span></span> ПОЛЕВОЙ ТЕРМИНАЛ / 01</p><h1>Искусство<br>войны<span class="accent">.</span></h1>
 <p class="intro">Разведайте местность, наладьте добычу<br>и лишите соперника последнего штаба.</p>
-<nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b>${icon("play",20)}</button><button data-ui="continue"><b>Продолжить</b>${icon("clock",20)}</button><button data-ui="load"><b>Загрузить</b>${icon("load",20)}</button><button data-ui="watch"><b>Наблюдать матч ИИ</b>${icon("scout",20)}</button>
+<nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b>${icon("play",20)}</button><button data-ui="network"><b>Играть по сети</b>${icon("people",20)}</button><button data-ui="continue"><b>Продолжить</b>${icon("clock",20)}</button><button data-ui="load"><b>Загрузить</b>${icon("load",20)}</button><button data-ui="watch"><b>Наблюдать матч ИИ</b>${icon("scout",20)}</button>
 <div class="utility"><button data-ui="settings">${icon("settings")} Настройки</button><button data-ui="help">${icon("help")} Как играть</button></div></nav></div>
 <footer class="menu-footer"><span id="status"></span><a href="/?diagnostics">Диагностика →</a></footer>
 <aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–196 КЛЕТОК</aside></section>`;
