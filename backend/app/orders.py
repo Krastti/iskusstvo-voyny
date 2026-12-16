@@ -1,7 +1,7 @@
 """Only this module accepts commands. Validation precedes every debit or assignment."""
 
 from .balance import (
-    BARTER, BUILD_RADIUS, CAMPAIGN_NEEDS, CAMPAIGN_ONLY, SUPPORT,
+    BARTER, CAMPAIGN_NEEDS, CAMPAIGN_ONLY, INDUSTRY_ONLY, SUPPORT,
     CHARGES,
     EXCHANGE_SECONDS,
     HIRE_SECONDS,
@@ -115,6 +115,8 @@ def execute(game, side: int, cmd: Command):
 
     if action not in ("cancel", "exchange", "hire", "recall"):
         require(not any(u.offline > game.tick for u in group), "Здание временно отключено")
+    if product in INDUSTRY_ONLY:
+        require(team.industry, "Это доступно только в новой партии на Рубеже")
     if product in CAMPAIGN_ONLY:
         require(team.campaign, "Нужна новая партия на Рубеже")
     if team.campaign and action in ("research", "build"):
@@ -160,6 +162,8 @@ def execute(game, side: int, cmd: Command):
         require(not game.truce, "До 2:00 действует перемирие")
         require(obj.charge in CHARGES, "Сначала подготовьте заряд")
         require(game.eyes[side] & bit(dest), "Сначала разведайте область")
+        if team.industry and obj.charge == "sun":
+            require(highlighted(game, side, dest), "Эту клетку не подсвечивает дружественный дрон")
         radius = board_radius(game.board.size, team.upgrades)
         require(game.geo.square_distance(obj.pos, dest) <= radius ** 2,
                 f"Вне границы: дальность {radius} кл. Укажите точку ближе или изучите дальность")
@@ -284,15 +288,23 @@ def execute(game, side: int, cmd: Command):
         require(dest not in game.board.bridges, "Нельзя строить на переправе")
         require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
         if team.campaign and product != "hq":
-            radius = BUILD_RADIUS[game.board.size]
-            require(any(u.kind == "hq" and not u.remaining and u.offline <= game.tick
-                        and game.geo.square_distance(u.pos, dest) <= radius ** 2 for u in own),
+            radius = team.build_radius(game.board.size)
+            bases = [u for u in own if u.kind == "hq" and not u.remaining and u.offline <= game.tick]
+            require(any(game.geo.square_distance(u.pos, dest) <= radius ** 2 for u in bases),
                     f"Вне зоны стройки: нужен свой действующий штаб в пределах {radius} кл.")
+            if product == "mine":
+                require(sum(u.kind == "mine" for u in own) < len(bases),
+                        "На каждый действующий штаб можно построить одну железную шахту")
         require(
             dest not in game.blocks and all(u.pos != dest for u in game.actors.values()),
             "Клетка занята",
         )
         blocks = game.known_blocks(side)
+        if team.industry:
+            for building in own:
+                if building.kind in ("hq", "factory", "mine") and building.pos in game.geo.adj[dest]:
+                    require(any(p != dest and p not in blocks for p in game.geo.adj[building.pos]),
+                            "Стройка перекроет последний выход из здания")
         require(game.geo.preserves_access(dest, blocks), "Стройка перекроет проход")
         require(
             all(game.geo.route(u.pos, dest, blocks, adjacent=True) is not None for u in group),
@@ -337,6 +349,14 @@ def execute(game, side: int, cmd: Command):
                 unlocked(team, target.kind)
                 require(target.hp > 0, "Источник истощён")
                 job = "gather"
+            elif target.kind == "mine" and not target.remaining and target.hp == target.max_hp:
+                require(team.industry and target.side == side, "Выберите свою железную шахту")
+                require(target.offline <= game.tick, "Шахта временно отключена")
+                require(len(group) == 1, "Для шахты выберите одного рабочего")
+                require(not cmd.append or not obj.order, "Назначьте рабочего без очереди приказов")
+                require(not any(u.order.get("action") == "mine" and u.order["target"] == target.id for u in own),
+                        "В шахту уже назначен рабочий")
+                job = "mine"
             elif target.kind in ("hq", "depot") and not target.remaining and all(u.cargo for u in group):
                 job = "deliver"
             else:

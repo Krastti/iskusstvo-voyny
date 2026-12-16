@@ -10,6 +10,10 @@ export function insideZone(s: State, kind: Building | null, [x, y]: Point): bool
     activeBases(s).some(e => (x - e.pos[0])**2 + (y - e.pos[1])**2 <= t.buildRadius**2);
 }
 
+export function requiresMark(t: Team | null, e?: Entity): boolean {
+  return e?.kind === "platform" || (!!t?.industry && e?.charge === "sun");
+}
+
 export function litCell(s: State, t: Team, [x, y]: Point): boolean {
   return s.fog[y*s.size+x] === "2" &&
     t.marks.some(m => s.tick < m.end && (x - m.pos%s.size)**2 + (y - Math.floor(m.pos/s.size))**2 <= m.radius**2);

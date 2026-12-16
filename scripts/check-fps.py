@@ -78,6 +78,7 @@ with sync_playwright() as pw:
         print(json.dumps(dict(speed=speed, start=start,end=end,secs=secs,medianWsChars=median(x[1] for x in snapshots), snapshotCount=len(snapshots),rafFps=len(data)/secs,drawFps=sum(x[2] for x in data)/secs,ticksPerSec=(end["tick"]-start["tick"])/secs,medianFrameMs=median(x[1] for x in data),p95FrameMs=sorted(x[1] for x in data)[int(len(data)*.95)])),flush=True)
     take(1)
     take(4)
+    take(8)
 
     print("errors="+repr(errors))
     assert not errors

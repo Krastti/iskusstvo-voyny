@@ -6,6 +6,8 @@ from .balance import (
     FORTRESS_HP,
     HARVEST_SECONDS,
     MATERIALS,
+    MINE_PERIOD,
+    MINE_YIELD,
     PACK,
     PRODUCTS,
     REPAIR_COST,
@@ -136,6 +138,17 @@ def service(game, worker):
         return
     if target.pos not in game.geo.adj[worker.pos]:
         return target.pos
+    if action == "mine":
+        # The worker's current order owns the single slot, including travel.
+        # Walking, reassignment, a removed worker or an offline mine earn nothing.
+        if target.offline <= game.tick:
+            worker.work += 1
+            if worker.work >= MINE_PERIOD * game.hz:
+                credit(game, worker.side, "ore", MINE_YIELD)
+                worker.work = 0
+                if worker.pending:
+                    worker.finish()
+        return
     if worker.cargo and action in ("gather", "deliver"):
         deposit(game, worker)
         if action == "deliver":

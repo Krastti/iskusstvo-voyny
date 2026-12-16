@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .balance import (
-    AREAS, AIR, BUILD_RADIUS, campaign_products, UPKEEP, UPKEEP_PERIOD,
+    AREAS, AIR, BUILD_RADIUS, DISTRICT_RADII, campaign_products, UPKEEP, UPKEEP_PERIOD,
     board_radius,
     RESOURCES,
     INITIAL,
@@ -30,7 +30,7 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-ProfileName = Literal["spark", "bastion", "kite", "forge", "reactor", "cedar", "granite", "amber"]
+ProfileName = Literal["spark", "bastion", "kite", "forge", "reactor", "cedar", "granite", "amber", "echo", "swift"]
 
 
 class Options(Strict):
@@ -42,6 +42,7 @@ class Options(Strict):
     profiles: list[ProfileName] | None = Field(default=None, min_length=2, max_length=8)
     opponent: ProfileName = "spark"
     hz: int = Field(default=10, ge=10, le=20)
+    events_enabled: bool = True
     scenario: int | None = Field(default=None, ge=1, le=6)
 
     @model_validator(mode="after")
@@ -136,6 +137,7 @@ class Entity:
     damaged_at: int = -1000
     repaired_at: int = -1000
     repair_credit: int = 0
+    annex: bool = False
 
     @property
     def unit(self):
@@ -174,6 +176,8 @@ class Entity:
             queue=[],
             order="",
         )
+        if self.annex:
+            data["annex"] = True
         if self.offline > tick:
             data["offline"] = self.offline
         if private and self.side >= 0:
@@ -184,6 +188,9 @@ class Entity:
             if self.charge:
                 data["charge"] = self.charge
             action = self.order.get("action")
+            if action == "mine":
+                data["mineId"] = self.order["target"]
+                data["mineTicks"] = self.work
             data["order"] = (
                 "Доставка" if self.cargo and action == "gather" else ORDERS.get(action, "Свободен")
             )
@@ -219,6 +226,7 @@ class Team:
     upgrades: list[str] = field(default_factory=list)
     modern: bool = False
     campaign: bool = False  # False for local-6 and earlier, irrespective of terrain.
+    industry: bool = False  # Absent on local-7 slots; preserve prices, HQ and placement rules.
     grants: int = 0
     sun_uses: int = 0
     unpaid: bool = False
@@ -238,8 +246,15 @@ class Team:
     @property
     def prices(self):
         if self.campaign:
-            return campaign_products(self.sun_uses)
+            return campaign_products(self.sun_uses, self.industry)
         return MODERN_PRODUCTS if self.modern else PRODUCTS
+
+    def build_radius(self, size):
+        if not self.campaign:
+            return 0
+        if not self.industry:
+            return BUILD_RADIUS.get(size, 0)
+        return DISTRICT_RADII[2 if "district2" in self.upgrades else 1 if "district1" in self.upgrades else 0]
 
     def upkeep(self, own):
         if not self.campaign:
@@ -300,6 +315,7 @@ class Team:
                                              for u in self.ship["passengers"]])
                   if self.ship else None),
             campaign=self.campaign,
+            industry=self.industry,
             sunUses=self.sun_uses,
             sunPrice=vars(self.prices["sun"]).copy(),
             sunReserved=self.campaign and self.sun_reserved(own),
@@ -406,7 +422,7 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             teams[s] = team.show(game.own(s), game.tick, game.hz)
             teams[s]["heliRadius"] = HELI_RADIUS.get(game.board.size, 0) if team.modern else 0
             teams[s]["radius"] = board_radius(game.board.size, team.upgrades)
-            teams[s]["buildRadius"] = BUILD_RADIUS.get(game.board.size, 0) if team.campaign else 0
+            teams[s]["buildRadius"] = team.build_radius(game.board.size)
             teams[s]["marks"] = [
                 dict(pos=ally.drone["pos"], end=ally.drone["end"], radius=AIR["reveal"])
                 for i, ally in enumerate(game.teams)
@@ -444,11 +460,16 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             events.append(notice)
             if len(events) == 30:
                 if side is None:
-                    # Keep older plan changes in observer history, never in the play feed.
-                    for old in reversed(game.events[: entry["id"] - 1]):
+                    # Unlimited games retain the full log for save/replay, but
+                    # do not retransmit it in every spectator frame. Avoid
+                    # copying the entire history just to scan backwards.
+                    for index in range(entry["id"] - 2, -1, -1):
+                        old = game.events[index]
                         if " · Utility AI · " in old["text"]:
                             events.append(dict({k: v for k, v in old.items() if k not in ("side", "serial")},
                                                commander=old["side"]))
+                            if len(events) == 150:
+                                break
                 break
     # Do not expose start markers or the locations of unseen rich veins.
     # Known enemy outposts are last-seen markers, not live object references.
@@ -498,6 +519,10 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
         truceUntil=game.truce_until,
         regrowSeconds=game.regrow_seconds,
         generator=game.board.version,
+        terrainRevision=game.terrain_revision,
+        worldEvent=(dict(game.world_event, tiles=game.world_event["tiles"].copy()) if game.world_event else None),
+        geography=game.board.geography,
+        transposed=game.board.transposed,
         attempt=game.board.attempt,
         walls=game.board.walls if planning else [] if observer_delta else sorted(game.board.walls),
         entities=entities,

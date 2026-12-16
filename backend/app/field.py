@@ -2,7 +2,7 @@
 
 from collections import defaultdict
 
-from .balance import BUILDINGS, PRODUCTS, UNPAID_PERCENT, UPKEEP
+from .balance import ANNEX_FORCE, BUILDINGS, PRODUCTS, UNPAID_PERCENT, UPKEEP
 from .campaign import flash
 from .economy import service
 from .grid import bit
@@ -10,7 +10,7 @@ from .model import tower_sight
 
 
 def magnitude(actor, target, teams):
-    strength = PRODUCTS[actor.kind].force
+    strength = ANNEX_FORCE if actor.annex else PRODUCTS[actor.kind].force
     buffs = teams[actor.side].upgrades
     if actor.kind == "medic":
         return strength
@@ -33,14 +33,16 @@ def magnitude(actor, target, teams):
 
 def contacts(game):
     """No mutation of health or removal until every intended contact is known."""
-    roster = [game.own(s) for s in range(len(game.teams))]
+    roster = [[] for _ in game.teams]
     areas = [0] * len(roster)
     hurt = [0] * len(roster)
-    for side, group in enumerate(roster):
-        for u in group:
-            areas[side] |= bit(u.pos)
-            if u.unit and u.hp < u.max_hp:
-                hurt[side] |= bit(u.pos)
+    cells = defaultdict(list)
+    for u in game.actors.values():
+        roster[u.side].append(u)
+        cells[u.pos].append(u)
+        areas[u.side] |= bit(u.pos)
+        if u.unit and u.hp < u.max_hp:
+            hurt[u.side] |= bit(u.pos)
     changes = defaultdict(int)
     engaged = set()
     for side, group in enumerate(roster):
@@ -48,7 +50,6 @@ def contacts(game):
         hostile = 0
         for s in enemies:
             hostile |= areas[s]
-        rivals = [u for s in enemies for u in roster[s]]
         for actor in group:
             rules = PRODUCTS[actor.kind]
             if not rules.force or actor.remaining or actor.offline > game.tick:
@@ -70,10 +71,17 @@ def contacts(game):
                 if chosen is None or not nearby & bit(chosen.pos):
                     continue
             else:
-                candidates = [
-                    u for u in (group if support else rivals) if u.id != actor.id and bit(u.pos) & nearby
-                    and (actor.kind != "tower" or u.unit)
-                ]
+                # The intersection already identifies the few relevant cells.
+                # A scan of every piece for every contact repeatedly allocated
+                # 65,536-bit masks in busy eight-side matches.
+                candidates = []
+                while nearby:
+                    p = nearby.bit_length() - 1
+                    nearby ^= bit(p)
+                    for u in cells[p]:
+                        eligible = u.side == side if support else u.side in enemies
+                        if eligible and u.id != actor.id and (actor.kind != "tower" or u.unit):
+                            candidates.append(u)
                 if not candidates:
                     continue
                 chosen = min(
@@ -121,8 +129,17 @@ def fail(game, unit):
     game.stops += 1
     game.notice(unit.side, "Путь закрыт. Приказ отменён", unit.pos)
     order = unit.order
+    team = game.teams[unit.side]
+    memory = team.memory
+    if team.industry and team.profile != "human":
+        memory["rethink"] = "путь закрыт, пересматриваю маршрут"
+        if order.get("action") in ("move", "advance"):
+            memory.setdefault("resting", {})[str(unit.id)] = game.tick + 12 * game.hz
+            if game.tick >= memory.get("detourUntil", 0):
+                memory["detourUntil"] = game.tick + 25 * game.hz
+        elif order.get("target") is not None:
+            memory.setdefault("blocked", {})[str(order["target"])] = game.tick + 15 * game.hz
     if order.get("action") == "gather":
-        memory = game.teams[unit.side].memory
         memory.setdefault("blocked", {})[str(order["target"])] = game.tick + 90 * game.hz
     unit.finish()
 
@@ -133,7 +150,7 @@ def destination(game, u):
     action = order.get("action")
     if not action or action == "hold":
         return
-    if action in ("build", "gather", "deliver", "repair"):
+    if action in ("build", "gather", "deliver", "repair", "mine"):
         target = service(game, u)
         if target is not None:
             return target, True
@@ -155,6 +172,19 @@ def destination(game, u):
     return order["pos"], False
 
 
+class Obstacles:
+    """Read-only union for a path check, without copying a whole map per retry."""
+
+    __slots__ = ("terrain", "temporary")
+
+    def __init__(self, terrain, temporary):
+        self.terrain = terrain
+        self.temporary = temporary
+
+    def __contains__(self, pos):
+        return pos in self.terrain or pos in self.temporary
+
+
 def adjust_endpoint(game, unit, occupied, solids):
     """If the last formation rank closes a ring, use the nearest reachable free slot."""
     order = unit.order
@@ -164,7 +194,7 @@ def adjust_endpoint(game, unit, occupied, solids):
     if game.geo.dist(unit.pos, dest) > 7:
         return False
     reserved = {other.order.get("pos") for other in occupied.values()}
-    walls = solids | occupied.keys()
+    walls = Obstacles(solids, occupied)
     for q in sorted(
         game.geo.around(dest, 5), key=lambda p: (game.geo.dist(p, dest), game.geo.dist(unit.pos, p), p)
     ):
@@ -209,11 +239,11 @@ def movement(game, engaged):
                 avoid = {
                     p for p in busy if not occupied[p].order or occupied[p].order.get("action") == "hold"
                 }
-                walls = solids | avoid
                 if dest in avoid and not adjacent:
                     adjacent = True
                 if u.retry >= 2:
-                    walls = walls | (busy & set(game.geo.adj[u.pos]))
+                    avoid.update(p for p in game.geo.adj[u.pos] if p in busy)
+                walls = Obstacles(solids, avoid)
             # A temporary crowd may seal the goal. Cap only this speculative
             # detour, then try the full map with normal movement costs.
             path = None

@@ -35,6 +35,8 @@ class Terrain:
     sea: tuple[int, ...] = ()
     islands: tuple[int, ...] = ()
     heart: tuple[int, ...] = ()
+    geography: str = ""
+    transposed: bool = False
 
     def cactus(self, p):
         return bool(self.biomes) and self.biomes[p] == "s"

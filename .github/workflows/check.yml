@@ -69,9 +69,20 @@ jobs:
           docker compose up -d --no-build --pull never
           ./start-linux.sh
           uv run --project backend --locked python scripts/check-compose-ws.py load "$snapshot"
+      - name: Isolated LAN room with separate local host and guest addresses
+        env:
+          LAN_IP: 127.0.0.2
+        run: |
+          docker compose -f compose.lan.yaml config --quiet
+          docker compose -f compose.lan.yaml up -d --wait --no-build --pull never
+          uv run --project backend --locked python scripts/check-lan-ws.py
       - name: Docker logs for failed checks
         if: failure()
-        run: docker compose logs --tail=100
+        run: |
+          docker compose logs --tail=100
+          LAN_IP=127.0.0.2 docker compose -f compose.lan.yaml logs --tail=100
       - name: Stop and remove disposable CI data
         if: always()
-        run: docker compose down --volumes
+        run: |
+          docker compose down --volumes
+          LAN_IP=127.0.0.2 docker compose -f compose.lan.yaml down --volumes

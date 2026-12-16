@@ -80,9 +80,16 @@ def test_invalid_requests_and_observer_is_read_only(database):
         assert request(ws, "command", command={"action": "stop", "ids": [4]}, ok=False)
         assert request(ws, "surrender", ok=False)
         assert request(ws, "speed", speed=4)["speed"] == 4
-        assert request(ws, "speed", speed=8, ok=False)
+        assert request(ws, "speed", speed=8)["speed"] == 8
+        assert request(ws, "speed", speed=16, ok=False)
+        assert request(ws, "speed", speed=True, ok=False)
         assert request(ws, "load", slot="does-not-exist", ok=False)
         assert request(ws, "pause", paused=True)["paused"]
+        end = request(ws, "end")
+        assert end["result"] == {"winner": -1, "reason": "Матч завершён организатором"}
+        assert request(ws, "end", ok=False)
+        restored = request(ws, "resume", match=end["match"])
+        assert restored["tick"] == end["tick"] and restored["result"] == end["result"]
 
 
 def test_no_cross_site_socket_and_no_second_controller(database):
@@ -130,15 +137,15 @@ def test_long_pause_does_not_accumulate_elapsed_ticks(database, monkeypatch):
         session.handle({"type": "pause", "paused": True})
         t[0] += 600
         session.handle({"type": "pause", "paused": False})
-        assert asyncio.run(session.advance()) == pytest.approx(0.1)
+        assert asyncio.run(session.advance()) == pytest.approx(0.025)
         assert session.game.tick == 0
     finally:
         app.state.owner = None
         app.state.store.close()
 
 
-@pytest.mark.parametrize(("speed", "seconds"), [(1, 120), (4, 30)])
-def test_two_minute_clock_at_normal_and_fourfold_speed(database, monkeypatch, speed, seconds):
+@pytest.mark.parametrize(("speed", "seconds"), [(0.5, 240), (1, 120), (2, 60), (4, 30), (8, 15)])
+def test_two_minute_clock_at_every_speed(database, monkeypatch, speed, seconds):
     import asyncio
     import app.main as module
 
@@ -154,11 +161,20 @@ def test_two_minute_clock_at_normal_and_fourfold_speed(database, monkeypatch, sp
         session = module.Session(Sink())
         session.handle({"type": "start", "options": {"map": "frontier"}})
         session.handle({"type": "speed", "speed": speed})
+        async def drain():
+            # A large artificial clock jump is split into bounded service turns.
+            while True:
+                previous = session.game.tick
+                wait = await session.advance()
+                assert 0 < session.game.tick - previous <= 8
+                if wait:
+                    break
+
         t[0] += seconds - 1
-        asyncio.run(session.advance())
+        asyncio.run(drain())
         assert session.game.truce
         t[0] += 1
-        asyncio.run(session.advance())
+        asyncio.run(drain())
         assert session.game.tick == session.socket.state["truceUntil"] == 1200
         assert not session.game.truce
     finally:
@@ -182,3 +198,85 @@ def test_large_observer_delta_is_opt_in_and_resets_on_load(database):
         human = request(ws, "start", compact=True, options=dict(options, mode="play"))
         assert human["teams"][1] is None and not human.get("delta")
         assert not request(ws, "pause", paused=True).get("delta")
+
+
+def test_unbounded_observer_frames_keep_only_recent_decisions():
+    from app.model import public_world
+
+    game = Game(dict(mode="watch"))
+    for n in range(500):
+        game.notice(1, f"Сторона · Utility AI · {n}")
+    for n in range(30):
+        game.notice(-1, f"Мир {n}")
+    view = game.state()["events"]
+    assert len(view) == 150
+    assert view[0]["text"].endswith("380") and view[-1]["text"] == "Мир 29"
+    assert all("serial" not in event for event in view)
+    assert len(public_world(game, 0)["events"]) == 30
+    assert len(Game.restore(game.dump()).events) == 530
+
+
+def test_crossing_changes_force_new_spectator_base_frame(database):
+    import app.main as module
+
+    app.state.store = Store(database)
+    app.state.owner = None
+    try:
+        session = module.Session(None)
+        _, initial = session.begin({"type": "start", "compact": True,
+                                    "options": {"layout": "pairs", "mode": "watch", "seed": 42}})
+        game = session.game
+        assert session.snapshot()["delta"]
+        game.tick = game.next_weather - 1
+        game.step()
+        warning = session.snapshot()
+        assert warning["worldEvent"]["phase"] == "warning" and warning["delta"]
+        game.tick = game.next_weather - 1
+        game.step()
+        active = session.snapshot()
+        assert not active.get("delta") and active["walls"] != initial["walls"]
+        assert active["terrainRevision"] == 1
+        assert session.snapshot()["delta"]
+        game.tick = game.next_weather - 1
+        game.step()
+        restored = session.snapshot()
+        assert not restored.get("delta") and restored["walls"] == initial["walls"]
+        assert restored["terrainRevision"] == 2 and not restored["worldEvent"]
+    finally:
+        app.state.owner = None
+        app.state.store.close()
+
+
+def test_explicit_finish_is_not_a_surrender():
+    g = Game(dict(mode="watch", seed=17, map="frontier"))
+    for _ in range(31):
+        g.step()
+    g.paused = True
+    g.end_by_host()
+    assert g.result["winner"] == -1 and "организатором" in g.result["reason"]
+    assert g.replay().dump() == g.dump()
+
+
+def test_speed_switch_credits_prior_interval_only_once(database, monkeypatch):
+    import app.main as module
+
+    t = [20.]
+    monkeypatch.setattr(module, "monotonic", lambda: t[0])
+    app.state.store = Store(database)
+    app.state.owner = None
+    try:
+        session = module.Session(None)
+        session.handle({"type": "start", "options": {}})
+        session.handle({"type": "speed", "speed": .5})
+        t[0] += .125
+        session.handle({"type": "speed", "speed": 8})
+        assert session.accumulated == pytest.approx(.625)
+        t[0] += .00625
+        session.handle({"type": "pause", "paused": True})
+        t[0] += 300
+        session.handle({"type": "speed", "speed": 2})
+        session.handle({"type": "pause", "paused": False})
+        assert session.accumulated == pytest.approx(1.125)
+    finally:
+        app.state.owner = None
+        app.state.store.close()

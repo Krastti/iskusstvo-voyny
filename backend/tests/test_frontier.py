@@ -83,7 +83,7 @@ def test_shared_sight_but_no_friendly_fire_or_joint_bank():
     assert not any(e["side"] == 2 and e["queue"] for e in g.state()["entities"])
 
 
-def test_teams_hq_elimination_clock_draw_and_joint_victory():
+def test_teams_hq_elimination_no_clock_and_joint_victory():
     g = Game(dict(layout="teams"))
     g.remove(g.own(0)[0])
     g.finish_if_needed()
@@ -94,13 +94,13 @@ def test_teams_hq_elimination_clock_draw_and_joint_victory():
     g.remove(g.own(3)[0])
     g.finish_if_needed()
     assert g.result["winner"] == 0
-    for extra, winner in [(0, -1), (10, 0), (-10, 1)]:
+    for extra in (0, 10, -10):
         g = Game(dict(layout="teams"))
         g.teams[2].stats["ore"] = 20 + extra
         g.teams[1].stats["crystal"] = 20
-        g.tick = g.limit
+        g.tick = 1800 * g.hz
         g.finish_if_needed()
-        assert g.result["winner"] == winner
+        assert not g.result
 
 
 def test_free_for_all_independent_sides_and_elimination():
@@ -184,8 +184,8 @@ def test_no_mixed_or_unknown_layouts(bad):
         Game(bad)
 
 
-def test_four_distinct_openings_and_scout_response():
-    g = Game(dict(mode="watch", layout="ffa", profiles=["spark", "bastion", "kite", "forge"]))
+def test_four_distinct_openings_and_scout_response(legacy_game):
+    g = legacy_game(mode="watch", layout="ffa", profiles=["spark", "bastion", "kite", "forge"])
     g.step()
     assert [t.goal for t in g.teams] == ["Сбор у переправы", "Укрепление", "Разведка проходов", "Ближний склад"]
     for name in ("Искра", "Бастион", "Коршун", "Кузнец"):

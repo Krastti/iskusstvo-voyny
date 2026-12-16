@@ -27,7 +27,7 @@ export const menu = `
 <nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b>${icon("play",20)}</button><button data-ui="continue"><b>Продолжить</b>${icon("clock",20)}</button><button data-ui="load"><b>Загрузить</b>${icon("load",20)}</button><button data-ui="watch"><b>Наблюдать матч ИИ</b>${icon("scout",20)}</button>
 <div class="utility"><button data-ui="settings">${icon("settings")} Настройки</button><button data-ui="help">${icon("help")} Как играть</button></div></nav></div>
 <footer class="menu-footer"><span id="status"></span><a href="/?diagnostics">Диагностика →</a></footer>
-<aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–128 КЛЕТОК</aside></section>`;
+<aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–256 КЛЕТОК</aside></section>`;
 
 export const game = `
 <section class="game">
@@ -38,7 +38,7 @@ export const game = `
     <button id="pause" data-ui="pause" title="Пауза · Пробел"></button>
     <label class="sr" for="speed">Скорость</label>
     <select id="speed" title="Скорость игры. Перемирие и добыча идут в игровом времени">
-      <option value="0.5">0,5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+      <option value="0.5">0,5×</option><option value="1">1×</option><option value="2">2×</option><option value="4" selected>4×</option><option value="8">8×</option>
     </select>
     <button data-ui="gameMenu" title="Меню матча · Esc">${icon("menu")} Меню</button>
   </div>
@@ -47,14 +47,14 @@ export const game = `
   <canvas id="battle" aria-label="Поле матча"></canvas>
   <canvas id="standards" aria-label="Знамёна штабов"></canvas>
   <div id="selection" hidden></div>
-  <div class="field-info"><div id="fieldInfo"></div><div id="truce"></div><div id="post"></div></div>
+  <div class="field-info"><div id="fieldInfo"></div><div id="truce"></div><button id="riverEvent" type="button" hidden></button><div id="post"></div></div>
   <div id="alerts" aria-live="polite"></div>
   <div class="guide" id="guide"></div>
   <small id="cursorCell" class="cursor-cell"></small>
   <details class="events" open><summary class="eyebrow">ЖУРНАЛ</summary><div id="events"></div></details>
 </section>
 <footer class="hud">
-  <section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="ЛКМ: камера · ПКМ: подтвердить выбранный вылет или область"></canvas></section>
+  <section class="map-panel"><p class="eyebrow"><button id="alliances" data-ui="alliances" title="Карта альянсов · M" aria-pressed="false" aria-keyshortcuts="M">Альянсы · M</button> <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="ЛКМ: камера · ПКМ: подтвердить выбранный вылет или область"></canvas></section>
   <section class="info-panel"><p class="eyebrow">ВЫБРАНО <button data-ui="home" title="Показать штаб">${icon("hq",14)} Штаб</button></p><div id="inspect"></div></section>
   <section class="orders-panel">
     <p class="eyebrow"><span id="ordersLabel">ПРИКАЗЫ</span><button id="aiLog" data-ui="aiLog" hidden>Решения ИИ</button><button data-ui="help">${icon("help",14)} Управление</button></p>
@@ -63,11 +63,11 @@ export const game = `
 </footer></section>`;
 
 export const help = `<h2>Как играть</h2>
-<p><b>Карта альянсов.</b> Отдалите колесом до упора, чтобы увидеть известные штабы и области влияния. Приблизьте, чтобы вернуться. Нажмите на карту, чтобы перейти к точке.</p>
+<p><b>Карта альянсов.</b> Нажмите M или «Альянсы» над мини-картой. Нажмите ещё раз, чтобы вернуться с тем же приближением, или выберите точку на карте. Колесо меняет только масштаб поля.</p>
 <p><b>Новый Рубеж.</b> Первый штаб даёт железо и древесину на восстановление. Стройте в зелёной зоне. Изучите «Новые штабы» во дворе, чтобы основать базу вдали от неё. Титаны и стрелки требуют золота на содержание.</p>
 <p><b>Поздние возможности.</b> После бурения с 8:00 изучите «Связь с дроном». Поддержка доступна только в бирюзовой области дружественного дрона. Ядерный заряд занимает три места с заказа до использования либо отмены. Новый заказ после применения дороже.</p><p>В дуэли и режиме «Каждый за себя» побеждает последняя сторона со штабом. В «Командах» побеждает союз, у которого остался хотя бы один штаб, когда противник потерял все свои. Если штабов не осталось ни у кого, объявляется ничья.</p>
-<p><b>Лимит: 30 минут на малых картах, 60 минут на 256 × 256.</b> Если остались штабы нескольких сторон или команд, сравниваются очки: стоимость уцелевших отрядов и завершённых зданий с учётом доли оставшегося здоровья, плюс 10% добытых ресурсов. Равный счёт означает ничью.</p>
-<p>Первые две игровые минуты идут без боя. Стройте и исследуйте карту. На скорости 4× перемирие длится 30 реальных секунд без паузы. У старых сохранений и контрольных позиций перемирия нет.</p>
+<p><b>Матч без лимита времени.</b> Побеждает последняя сторона или команда со штабом. Сдача и завершение организатором доступны в меню. В контрольных упражнениях остаётся учебный предел 15 минут.</p>
+<p>Первые две игровые минуты идут без боя. Стройте и исследуйте карту. На начальной скорости 4× это 30 секунд без паузы, на 8× — 15 секунд. В контрольных позициях перемирия нет.</p>
 <p><b>I</b> выберет свободного рабочего. Нажмите ПКМ по источнику. Когда рабочий донесёт груз до штаба или склада, запас увеличится. Для ремонта выберите рабочего и нажмите ПКМ по повреждённому своему зданию. На новом Рубеже ремонт расходует древесину и ненадолго останавливается после урона; на старых картах тратится железо.</p>
 <p><span class="ore">${icon("ore")} Железо</span> и <span class="crystal">${icon("crystal")} кристаллы</span> нужны для строительства и найма. На новом «Рубеже» важны и другие ресурсы:</p>
 <p><span class="wood">${icon("wood")} Древесина</span> ускоряет стройку после изучения «Плотников» в штабе. Пять сборов с дерева, затем на свободной клетке оно может вырасти рядом с двумя деревьями по сторонам.</p>

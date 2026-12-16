@@ -2,13 +2,13 @@
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter";
-export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination";
+export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform" | "mine";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination" | "mining" | "district1" | "district2";
 export type Charge = "basic" | "pulse" | "sun";
 export type Product = Unit | Building | Upgrade | Charge | "ship";
 export type Kind = Unit | Building | Resource;
 export type MapName = "valley" | "islands" | "ridge" | "frontier";
-export type Profile = "spark" | "bastion" | "kite" | "forge" | "reactor" | "cedar" | "granite" | "amber";
+export type Profile = "spark" | "bastion" | "kite" | "forge" | "reactor" | "cedar" | "granite" | "amber" | "echo" | "swift";
 export type Layout = "duel" | "ffa" | "teams" | "eight" | "pairs";
 export type Difficulty = "easy" | "normal" | "hard";
 export type Order =
@@ -35,13 +35,14 @@ export type Order =
   | "support";
 export interface Options {
   map: MapName;
-  seed: number; // 0..2147483647
+  seed?: number; // 0..2147483647; hidden from LAN guests until the result
   mode: "play" | "watch";
   opponent: Profile; // side 1, east; side 0 is human or the opposite AI
   difficulty: Difficulty;
   layout?: Layout;
   profiles?: Profile[];
   scenario?: number; // optional A.1 to A.6 (watch only)
+  events_enabled?: boolean;
   hz?: number; // optional 10..20, defaults to 10
 }
 export interface Command {
@@ -61,7 +62,7 @@ export type Request =
   | { type: "speed"; speed: number }
   | { type: "command"; command: Command }
   | { type: "resume"; match: string }
-  | { type: "list" | "leave" | "surrender" };
+  | { type: "list" | "leave" | "surrender" | "end" };
 // Attach id: string (e.g. crypto.randomUUID) to each request.
 // After ready, send list for menu or resume after reconnection / refresh.
 // leave autosaves then returns to menu. resume and load return a paused match.
@@ -89,6 +90,8 @@ export interface Rules {
     income: [number, number, number];
   };
   products: Record<Product, Price>;
+  industryProducts?: Record<Product, Price>;
+  mine: {period:number; yieldPerWorker:number};
   modernProducts?: Record<Product, Price>;
   yardRequired?: Product[];
   shipping?: {pickup: number; seats: number};
@@ -115,6 +118,9 @@ export interface Entity {
   queue: { product: Product; progress: number }[];
   offline?: number;
   charge?: Charge;
+  annex?: boolean;
+  mineId?: number; // Only the assigned worker's owner and observers receive the link.
+  mineTicks?: number;
   shipReady?: boolean;
   available?: number;
   hitTick?: number;
@@ -132,6 +138,7 @@ export interface Trip {
 }
 export interface Team {
   campaign: boolean;
+  industry: boolean;
   buildRadius: number;
   marks: {pos:number; end:number; radius:number}[];
   sunPrice: Price;
@@ -181,6 +188,7 @@ export interface Notice {
   pos?: Point;
 }
 export interface State {
+  lan?: { side: number; players: Record<number, string>; offline: number[]; sameTerrain?: boolean };
   delta?: boolean; removed?: number[];
   type: "state";
   match: string;
@@ -197,7 +205,14 @@ export interface State {
   alliances: number[];
   eliminated: number[];
   generator: number;
-  attempt: number;
+  geography: "" | "valley" | "divide" | "delta" | "archipelago";
+  transposed: boolean;
+  terrainRevision: number;
+  worldEvent: null | {
+    kind: "ford" | "flood"; phase: "warning" | "active";
+    pos: number; tiles: number[]; tick: number; end: number;
+  };
+  attempt?: number; // also private in an unfinished LAN match
   biomes: string;
   post: null | {
     pos: number; radius:number; visible: boolean; ours: boolean;
@@ -231,7 +246,7 @@ export interface Save {
   result: State["result"];
 }
 export type Response =
-  | { type: "ready"; rules: Rules }
+  | { type: "ready"; rules: Rules; lan?: { host: boolean; occupied: boolean } }
   | { type: "ack"; id: string; ok: boolean; message: string }
   | { type: "saves"; saves: Save[] }
   | State;

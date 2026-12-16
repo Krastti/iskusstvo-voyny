@@ -1,14 +1,6 @@
 """Whole-game acceptance checks: no sandbox scenario, money grants or teleports."""
 from app.balance import HIRE_SECONDS
-from app.simulation import Game
 from app.storage import Store
-
-
-def watch(seed, profiles=None, layout="duel"):
-    options = dict(mode="watch", layout=layout, seed=seed, map="frontier")
-    if profiles is not None:
-        options["profiles"] = profiles
-    return Game(options)
 
 
 def ok_for(game, side, action, product=None):
@@ -17,9 +9,9 @@ def ok_for(game, side, action, product=None):
             and (product is None or entry["data"].get("product") == product)]
 
 
-def test_reactor_reaches_late_stage_in_a_complete_duel():
-    game = watch(17, ["reactor", "bastion"])
-    while not game.result:
+def test_reactor_reaches_late_stage_in_a_duel(legacy_game):
+    game = legacy_game(mode="watch", seed=17, profiles=["reactor", "bastion"])
+    while not game.result and game.tick < 1800 * game.hz:
         game.step()
     team = game.teams[0]
     assert team.stats["gold"] and team.stats["oil"]
@@ -31,8 +23,8 @@ def test_reactor_reaches_late_stage_in_a_complete_duel():
     assert any("Реактор · Utility AI" in e["text"] and "поздн" in e["text"] for e in game.events)
 
 
-def test_granite_researches_then_hires_at_opening():
-    game = watch(91, ["reactor", "granite"])
+def test_granite_researches_then_hires_at_opening(legacy_game):
+    game = legacy_game(mode="watch", seed=91, profiles=["reactor", "granite"])
     while game.tick <= (HIRE_SECONDS + 45) * game.hz and not game.result:
         game.step()
     assert "gemcraft" in game.teams[1].upgrades
@@ -41,8 +33,8 @@ def test_granite_researches_then_hires_at_opening():
     assert not ok_for(game, 1, "train", "shooter")
 
 
-def test_commander_boards_and_lands_through_sqlite_reload(tmp_path):
-    game = watch(42, layout="eight")
+def test_commander_boards_and_lands_through_sqlite_reload(tmp_path, legacy_game):
+    game = legacy_game(mode="watch", seed=42, layout="eight")
     # Default Cedar finds a shorter crossing in this ordinary ocean match.
     while game.tick < 270 * game.hz and not any(team.ship for team in game.teams):
         game.step()

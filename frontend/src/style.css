@@ -359,6 +359,10 @@ p {
   letter-spacing: normal;
   padding: 1px 5px;
 }
+#alliances[aria-pressed="true"] {
+  color: #0c2622;
+  background: var(--teal);
+}
 #mini {
   display: block;
   width: 128px;
@@ -708,6 +712,17 @@ kbd {
 .oil { color: #80e2f5; }
 .economy-wide .team-stat { grid-template-columns: repeat(5, auto); }
 .economy-wide .team-stat > span:last-child { grid-column-end: 6; }
+#riverEvent {
+  margin-top: 5px;
+  padding: 4px 8px;
+  font-size: 12px;
+  color: #8bf3e3;
+  border-color: #3d998d;
+  background: #102b31;
+  pointer-events: auto;
+}
+#riverEvent[data-phase="warning"] { color: #ffda8f; border-color: #bf934f; background: #382b19; }
+#riverEvent:hover { border-color: currentColor; }
 #post:not(:empty) { margin-top: 5px; }
 #post button { pointer-events: auto; font-size: 12px; padding: 3px 6px; }
 #post > button { color: #ffdd9b; }

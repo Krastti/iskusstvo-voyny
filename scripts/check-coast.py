@@ -2,7 +2,7 @@
 
 Run --prepare with the backend Python and no running server. Then start the game on that
 SQLite and use the same directory without --prepare with the Playwright Python.
-Only the initial worker positions and wood balance are set up in advance.
+The coastal HQ, prerequisites, unit positions, wood balance and ×1 are preset.
 """
 import argparse
 import json
@@ -17,7 +17,6 @@ NAME = "Тест берега"
 
 def prepare(out):
     sys.path.insert(0, str(ROOT / "backend"))
-    from app.balance import BUILD_RADIUS
     from app.simulation import Game
     from app.shipping import coast, landings, sea_route
     from app.storage import Store
@@ -25,14 +24,20 @@ def prepare(out):
     database = out / "coast.sqlite3"
     if database.exists():
         raise FileExistsError("Use a new empty directory for a new test")
-    game = Game(dict(layout="pairs", seed=42))
+    game = Game(dict(layout="pairs", seed=9))
     geo = game.geo
-    # The old seed's nearest coast is outside the first HQ service area.
+    # This fixture starts with a completed outpost. Building the annex itself
+    # from a second worker is covered by the industry tests.
     home = game.board.homes[0]
-    dock = next(p for p in geo.around(home, 46)
-                if geo.square_distance(home, p) <= BUILD_RADIUS[geo.size]**2
-                and coast(game, p) and p not in game.blocks and geo.preserves_access(p, game.blocks)
-                and sum(q not in game.blocks for q in geo.adj[p]) >= 2)
+    dock, annex = next((p, q) for p in geo.around(home, 64)
+                       if coast(game, p) and p not in game.blocks and geo.preserves_access(p, game.blocks)
+                       and sum(c not in game.blocks for c in geo.adj[p]) >= 2
+                       for q in geo.around(p, 3) if 4 <= geo.square_distance(q, p) <= 9
+                       and q not in game.blocks and q not in game.board.bridges
+                       and geo.preserves_access(q, game.blocks | {p}))
+    game.teams[0].upgrades.extend(("gemcraft", "charter"))
+    game.spawn("hq", 0, annex)
+    game.speed = 1
     # Put the worker selected by the idle-worker button at the free shoreline.
     # Otherwise this controlled cluster can trap the builder behind its own passengers.
     group = sorted((u for u in game.own(0) if u.unit), key=lambda u: (u.kind != "worker", u.id))

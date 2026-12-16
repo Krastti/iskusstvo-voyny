@@ -44,7 +44,7 @@ with sync_playwright() as pw:
             checks["leave"](page)
             print("Continued the PR #5 save in Chromium, initial tick", tick, flush=True)
             x, y = checks["start"](page, "pairs")
-            assert read("board.generator===5 && board.sea.length>0 && meter.visible===1")
+            assert read("board.generator===6 && board.sea.length>0 && meter.visible===1")
             click(".topbar [data-ui=idle]")
             click("[data-product=yard]")
             checks["field_click"](page, x-3, y)

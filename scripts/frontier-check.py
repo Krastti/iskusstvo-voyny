@@ -1,4 +1,4 @@
-"""Run full matches through ordinary commands and create optional endgame fixtures."""
+"""Follow up to one hour of play through ordinary commands, optionally saving near the end."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -21,7 +21,7 @@ def run(settings):
     game = Game(opts)
     memory = {}
     snapshots = []
-    while not game.result:
+    while not game.result and game.tick < 3601 * game.hz:
         requests = []
         if game.tick % game.hz == 0:
             # A felled tree has no footprint; a worker or building may be on its cell.
@@ -40,7 +40,7 @@ def run(settings):
             game = Game.restore(snapshot)
             assert game.dump() == snapshot
     result = game.result
-    assert result and 0 < game.tick <= game.limit
+    assert 0 < game.tick <= 3601 * game.hz
     assert all(t.stats["ore"] + t.stats["crystal"] > 0 for t in game.teams)
     assert all(t.stats["produced"] > 0 for t in game.teams)
     last = Game.restore(snapshots[0])
@@ -49,7 +49,7 @@ def run(settings):
         for entry in game.log:
             if entry["tick"] >= last.tick and entry["side"] == 0:
                 timeline.setdefault(entry["tick"], []).append((entry["id"], entry["data"]))
-    while not last.result:
+    while not last.result and last.tick < game.tick:
         last.step(timeline.get(last.tick, []))
     assert game.dump() == last.dump()
     row = [
@@ -61,8 +61,8 @@ def run(settings):
         game.board.attempt,
         "/".join(profiles),
         game.tick,
-        result["winner"],
-        "clock" if game.tick == game.limit else "hq",
+        result["winner"] if result else "",
+        "hq" if result else "playing",
         game.stops,
         sum(not e["ok"] for e in game.log),
         "/".join(str(t.stats["produced"]) for t in game.teams),
@@ -127,7 +127,7 @@ def main():
                 writer.writerow(row)
                 sys.stdout.flush()
                 if db and row[0] == "watch":
-                    db.save(Game.restore(snapshot), "final", name=f"Финиш {row[1]} {row[2]}")
+                    db.save(Game.restore(snapshot), "final", name=f"Контроль {row[1]} {row[2]}")
     finally:
         if db:
             db.close()

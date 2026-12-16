@@ -2,7 +2,7 @@ import * as T from "three";
 import { airframes } from "./flights";
 import { shipPose } from "./ships";
 import { actions } from "./action-art";
-import { activeBases, attackPose, clockTick } from "./board";
+import { activeBases, attackPose, clockTick, requiresMark } from "./board";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
 import type { Building, Entity, Kind, Point, Resource, State } from "./types";
@@ -31,6 +31,13 @@ const art: Record<Kind, Part[]> = {
     [-.4,.74,-.35,.26,.17,.29,22],[-.4,.86,-.35,.29,.07,.31,1]],
   silo: [[0,.09,0,.95,.18,.90,2],[0,.29,0,.81,.24,.78],[0,.5,0,.74,.18,.70,2],
     [0,.66,0,.54,.16,.51,1],[0,.78,0,.35,.09,.32,3],[0,.41,.38,.32,.23,.06,21]],
+  // Timbered entrance, pale rails and an ore cart, all in the static building batch.
+  mine: [[0,.06,0,.98,.12,.98,2],[0,.28,-.19,.88,.36,.52,2],
+    [0,.48,-.22,.64,.19,.40,2],[0,.64,-.25,.41,.13,.29,1],[0,.31,.05,.44,.38,.09,21],
+    ...[-.27,.27].map((x):Part=>[x,.34,.11,.11,.47,.12,9]),
+    [0,.58,.11,.79,.12,.18],[0,.58,.21,.10,.08,.04,22],
+    ...[-.125,.125].map((x):Part=>[x,.13,.29,.04,.05,.40,1]),
+    [0,.235,.35,.32,.14,.21],[0,.33,.35,.23,.08,.16,3]],
   yard: [[0,.09,0,1.04,.18,1.04,9], [0,.16,.34,.92,.13,.25,10],
     ...[-.39,.39].map((x):Part=>[x,.6,-.32,.095,1.11,.095,2]),
     [0,1.11,-.32,.9,.13,.12],[.2,.9,-.32,.05,.33,.06,3],
@@ -91,7 +98,7 @@ const farNodes:Record<Resource,Part[]> = {
   crystal: [[0,.28,0,.62,.58,.62,4,0,.44]],
   wood: [[0,.36,0,.76,.64,.76,14],[0,.86,0,.44,.41,.44,16]],
 };
-const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port","platform"]);
+const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port","platform","mine"]);
 const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil";
 const cargoPaint = {ore:7,crystal:4,wood:18,gold:11,oil:22};
 const limit = (v:number,lo:number,hi:number) => lo>hi ? (lo+hi)/2 : Math.max(lo,Math.min(hi,v));
@@ -118,6 +125,7 @@ export class Battlefield {
   private size=64;
   private homes:Point[]=[];
   private seed=0;
+  private ford = new Set<number>();
   private state?:State;
   private biomes="";
   private width=1;
@@ -302,6 +310,8 @@ export class Battlefield {
   private watershed(s:State) {
     const n=s.size;
     this.biomes=s.biomes;
+    const event=s.worldEvent;
+    this.ford=new Set(event?.kind==="ford" && event.phase==="active" ? event.tiles : []);
     this.passTiles=new Set(s.passes);
     this.wet=new Uint8Array(n*n);
     this.shore=new Uint8Array(n*n);
@@ -317,7 +327,12 @@ export class Battlefield {
     }
   }
   listener():{center:Point;scale:number} {return {center:this.look,scale:this.scale};}
-  get overview() {return this.scale >= Math.min(38,this.size*.39);}
+  private chart = false;
+  get overview() {return this.chart;}
+  set overview(visible: boolean) {
+    this.chart = visible;
+    this.dirty = true;
+  }
   banner([x,z]:Point):Point {
     const p=new T.Vector3(x+.15,1.12,z-.13).project(this.camera);
     return [(p.x+1)*this.width/2,(1-p.y)*this.height/2];
@@ -351,11 +366,15 @@ export class Battlefield {
     const axial=home ? x===home[0] || z===home[1] : false;
     return {biome,track,court:square<=2,plazaEdge:square===3,axial};
   }
+  private coniferPatch(x:number,z:number) {
+    const {biome,track,court,plazaEdge}=this.terrain(x,z);
+    return biome>.06 && !track && !court && !plazaEdge;
+  }
   private ground() {
     const t=new T.Color(), f=new T.Color(), n=this.size;
     if(this.tilesDirty){
       for(let i=0;i<n*n;i++){
-        // Geometry is immutable during a match: only repaint tiles whose fog changed.
+        // Between river changes, only repaint tiles whose fog changed.
         if(this.paintedFog.length && this.paintedFog[i]===this.fog[i])continue;
         const x=i%n,z=Math.floor(i/n),v=this.fog[i] ?? "0";
         const roll=hash(i+1+this.seed);
@@ -371,7 +390,7 @@ export class Battlefield {
           if(plazaEdge && !axial) t.lerp(f.setHex(0x59645f),.27);
           if(this.passTiles.has(i)) t.setHex(0xe2bb81).multiplyScalar(.92+.13*roll);
           if(this.wet[i]){
-            const color = this.wet[i]===3 ? 0x905e39 : this.shore[i] ? 0x50b4ad
+            const color = this.ford.has(i) ? 0x67b9ae : this.wet[i]===3 ? 0x905e39 : this.shore[i] ? 0x50b4ad
               : this.wet[i]===1 ? 0x2488a7 : this.wet[i]===4 ? 0x1b628b : 0x30789b;
             t.setHex(color).multiplyScalar(.92+roll*.17);
           }else if(this.shore[i] && !this.walls.has(i)){
@@ -394,6 +413,9 @@ export class Battlefield {
     // the whole bridge deck and every resource even on a low-resolution GPU.
     const detailed = this.pixelsPerTile() >= 18;
     let rocks=0,cover=0;
+    const modern=(this.state?.generator ?? 0)>=6, turned=this.state?.transposed;
+    const occupied=new Set(this.state?.entities.filter(e=>e.side<0 || buildings.has(e.kind))
+      .map(e=>e.pos[1]*n+e.pos[0]));
     this.waterInView=false;
     const [[left,north],[right,south]]=this.drawBounds;
     const edgeX=(this.scale*this.width/this.height+1.6)*SQ2;
@@ -408,21 +430,29 @@ export class Battlefield {
         const roll=hash(i+1+this.seed), dim=v==="1"?.49:1;
         if(this.wet[i]){
           this.waterInView=true;
-          if(this.wet[i]===3 && rocks+5<8192){
+          if(this.ford.has(i) && rocks+2<8192){
+            t.setHex(0xc0ad86).multiplyScalar(dim);
+            this.draw(this.rocks,rocks++,x-.12,.048,z+.10,.63,.11,.44,t,.08);
+            this.draw(this.rocks,rocks++,x+.29,.058,z-.23,.31,.12,.32,t,.2);
+          }else if(this.wet[i]===3 && rocks+5<8192){
             // Broad wooden deck; the paired edge posts show the whole playable crossing.
             t.setHex(roll>.5 ? 0xad7542:0xb9844b).multiplyScalar(dim);
             this.draw(this.rocks,rocks++,x,.042,z,.963,.096,.996,t);
             if(detailed){
               t.setHex(0xf1c382).multiplyScalar(dim);
-              this.draw(this.rocks,rocks++,x-.39,.094,z,.084,.013,.93,t);
+              this.draw(this.rocks,rocks++,turned?x:x-.39,.094,turned?z-.39:z,
+                turned?.93:.084,.013,turned?.084:.93,t);
             }
-            const edge=this.wet[i-n]!==3?-1:this.wet[i+n]!==3?1:0;
+            const step=turned ? 1:n;
+            const edge=this.wet[i-step]!==3?-1:this.wet[i+step]!==3?1:0;
             if(edge){
               t.setHex(0x6a4830).multiplyScalar(dim);
-              this.draw(this.rocks,rocks++,x,.14,z+edge*.43,.97,.16,.10,t);
-              this.draw(this.rocks,rocks++,x+.35,.24,z+edge*.43,.14,.37,.14,t);
+              const a=turned ? x+edge*.43:x, b=turned ? z:z+edge*.43;
+              const px=turned ? a:a+.35, pz=turned ? b+.35:b;
+              this.draw(this.rocks,rocks++,a,.14,b,turned?.1:.97,.16,turned?.97:.1,t);
+              this.draw(this.rocks,rocks++,px,.24,pz,.14,.37,.14,t);
               t.setHex(0xffcc79).multiplyScalar(dim);
-              this.draw(this.rocks,rocks++,x+.35,.44,z+edge*.43,.15,.05,.15,t);
+              this.draw(this.rocks,rocks++,px,.44,pz,.15,.05,.15,t);
             }
           } else if(detailed && roll>.68 && cover+2<4096) {
             t.setHex(this.shore[i]?0xb2e6c6:0x7dc7cf).multiplyScalar(dim);
@@ -459,6 +489,19 @@ export class Battlefield {
             this.draw(this.cover,cover++,x+.32,.065,z-.30,.25,.13,.25,t,.45);
             this.draw(this.cover,cover++,x+.21,.042,z-.13,.14,.084,.11,t,.32);
           }
+        }else if(modern && this.biomes[i]==="f" && !this.passTiles.has(i) &&
+          !occupied.has(i) && cover+3<=4096 && roll>(detailed ? .29 : .60) &&
+          this.scale<23 && this.coniferPatch(x,z)){
+          // Short, dark saplings occupy one corner, never the walkable centre.
+          // Only tall resource trees are selectable and can be harvested.
+          const a=x+(hash(i*31)>.5 ? -.29:.29), b=z+(hash(i*11)>.5 ? -.28:.28);
+          const h=.39+roll*.21;
+          t.setHex(0x714f32).multiplyScalar(dim);
+          this.draw(this.cover,cover++,a,h*.19,b,.084,h*.38,.084,t);
+          t.setHex(roll>.72 ? 0x205245:0x275941).multiplyScalar(dim);
+          this.draw(this.cover,cover++,a,h*.49,b,.35,h*.42,.35,t);
+          t.setHex(roll>.72 ? 0x418266:0x43784a).multiplyScalar(dim);
+          this.draw(this.cover,cover++,a,h*.81,b,.21,h*.43,.21,t);
         }else if(this.scale<18 && (detailed ? roll>.66 : roll>.83 && roll<.91) && cover+4<4096){
           const {biome,track,court}=this.terrain(x,z);
           if(track||court)continue;
@@ -501,6 +544,7 @@ export class Battlefield {
   update(s:State):void {
     const now=performance.now();
     const changed=this.match!==s.match;
+    const reshaped=changed || this.state?.terrainRevision!==s.terrainRevision;
     if(changed || !this.state || s.tick<this.state.tick) this.bursts=[];
     else if(!s.paused && !s.result) {
       for(const effect of this.state.effects) {
@@ -514,14 +558,14 @@ export class Battlefield {
     if(changed){
       this.match=s.match; this.tracks.clear(); this.selected.clear(); this.markAt=null;
       this.homes=s.homes.filter(([x,y])=>x>=0 && y>=0);
-      this.seed=s.options.seed|0;
+      this.seed=(s.options.seed ?? 0)|0; // Cosmetic variation only. LAN guests do not receive the map seed.
       this.setBoard(s.size || 64);
       this.look=[...(this.homes[0] ?? [9,32])];
       this.scale=START_SCALE;
       this.view();
     }
-    if(changed){this.walls=new Set(s.walls);this.watershed(s);}
-    if(changed || s.fog!==this.fog){
+    if(reshaped){this.walls=new Set(s.walls);this.watershed(s);this.paintedFog="";}
+    if(reshaped || s.fog!==this.fog){
       this.fog=s.fog; this.tilesDirty=true; this.ground();
     }
     const previous=this.tracks;
@@ -689,7 +733,7 @@ export class Battlefield {
     }
     if(player?.campaign && [...this.selected].some(id=> {
       const e=this.tracks.get(id)?.e;
-      return e?.kind==="platform" && e.side===0;
+      return e?.side === 0 && requiresMark(player, e);
     })) {
       for(const mark of player.marks) {
         circle(mark.pos,mark.radius,0x75fff7);
