@@ -40,9 +40,11 @@ def test_macro_layouts_change_routes_and_do_not_create_outlying_mines():
         for home in b.homes:
             assert not any(p in blocked for p in geo.around(home, 4)
                            if geo.square_distance(home, p) <= 9)
-        for _, p, _ in b.nodes:
+        for kind, p, _ in b.nodes:
             if p in heart:
                 assert geo.dist(center, p) <= 16
+            elif kind == "wood" and any(q in b.forest for q in geo.adj[p]):
+                assert p not in b.forest and p not in b.walls
             else:
                 assert min(geo.dist(h, p) for h in b.homes) <= START_RADIUS
         rogue = next(p for p in range(geo.count) if p not in blocked and geo.dist(center, p) > 16

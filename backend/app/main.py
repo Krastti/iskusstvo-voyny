@@ -106,7 +106,8 @@ class Session:
         self.store.save(game, identifier)
         self.game, self.match = game, identifier
         self.stock = None
-        self.delta = data.get("compact") is True and game.options.mode == "watch" and game.board.version >= 5 and bool(game.sea)
+        self.delta = (data.get("compact") is True and game.options.mode == "watch"
+                      and (game.board.version >= 7 or game.board.version >= 5 and bool(game.sea)))
         app.state.owner = self
         self.last = monotonic()
         self.accumulated = 0.0

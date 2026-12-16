@@ -13,8 +13,8 @@ export function asPlayer(s: State, previous?: State | null): State {
     // All dynamic observations, including fog, are fresh and seat-specific.
     if (!previous || previous.match !== s.match || previous.lan?.side !== s.lan.side)
       throw new Error("Нет основания рельефа для этого места");
-    const { crossings, biomes, river, lakes, bridges, sea, passes, walls } = previous;
-    Object.assign(s, { crossings, biomes, river, lakes, bridges, sea, passes, walls });
+    const { crossings, biomes, forest, river, lakes, bridges, sea, passes, walls } = previous;
+    Object.assign(s, { crossings, biomes, forest, river, lakes, bridges, sea, passes, walls });
   }
   if (!s.lan?.side) return s;
   const seat = s.lan.side;

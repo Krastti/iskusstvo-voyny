@@ -3,6 +3,7 @@
 from collections import Counter
 
 from . import balance as rules
+from .regional_brain import LATE_SECONDS, staffed
 
 
 WORKSHOP = {k: b for b, tasks in rules.JOBS.items() for k in tasks if k in rules.UPGRADES}
@@ -75,7 +76,8 @@ class IndustryPolicy:
             offer(150, "district2" if "district1" in self.techs else "district1", "не хватает доступных клеток")
         if self.expansion_site and self.time >= 100:
             anchor, reason = self.expansion_site
-            offer(124 if goal == "Расширение" else 110, "hq", reason, anchor, repeat=True)
+            priority = 129 if self.regional else (124 if goal == "Расширение" else 110)
+            offer(priority, "hq", reason, anchor, repeat=True)
         for score, kind, p, why in self.targets:
             if self.in_district(p):
                 offer(score, kind, why, p)
@@ -97,8 +99,20 @@ class IndustryPolicy:
             if self.time >= rules.SUPPORT["unlock"]:
                 contested = self.time < self.mem.get("contestedUntil", 0)
                 offer(97 + 7*contested + 7*(self.profile == "echo"), "platform", "нужна поддержка на спорных клетках")
-            if self.mem["bases"] or self.time > 600:
-                offer(91 + 7*(self.profile == "reactor"), "nova", "есть время на позднюю ветку")
+            if self.regional and self.time >= LATE_SECONDS:
+                if self.late:
+                    offer(149, "nova", "после 40:00 приоритет у исследований поздней ветки")
+                    if "nova" in self.techs:
+                        offer(148, "silo", "после 40:00 готовлю площадку для позднего заказа", self.bases[-1])
+                        if self.funds[4] < self.prices["sun"].oil and not self.team["sunReserved"]:
+                            offer(146, "well", "нужно обеспечить поздний заказ нефтью")
+                        offer(91, "reach2", "расширяю игровую зону")
+            elif self.mem["bases"] or self.time > 600:
+                # Earlier, a costly new branch competes with the rest of the
+                # economy only out of surplus, unless it is our speciality.
+                if (not self.regional or self.profile == "reactor" or "standard" in self.techs
+                        or self.afford("nova") and self.funds[0] >= self.prices["nova"].ore * 2):
+                    offer(91 + 7*(self.profile == "reactor"), "nova", "есть запас на позднюю ветку")
                 if "nova" in self.techs:
                     offer(100, "silo", "открыта поздняя ветка", self.bases[-1])
                     offer(91, "reach2", "расширяю игровую зону")
@@ -113,6 +127,10 @@ class IndustryPolicy:
         if (self.danger or len(self.friends) < 2) and len(self.economy) >= 3:
             self.hire_team()
 
+        # After 40:00, reserve the current tariff before optional spending.
+        # Recovery, wages and the first pair of units still take precedence.
+        late = self.regional and self.late
+        saving = self.late_order() if late else None
         candidates = self.projects(goal)
         plan = []
         for _, chain, why, anchor in candidates:
@@ -148,14 +166,13 @@ class IndustryPolicy:
             self.funds[rules.RESOURCES.index(reward)] += amount
             self.investment(self.command("trade", [depot], product="wood"), "меняю избыток дерева на недостающее железо")
 
-        if ("nova" in self.techs and not self.team["sunReserved"] and not self.deferred("sun")
-                and (silo := self.producer("silo")) and not silo.get("charge")):
-            if self.places >= self.prices["sun"].pop and not self.danger:
-                self.places -= self.prices["sun"].pop
-                if not self.pay_order("prepare", silo, "sun", "есть свободные места для позднего заряда"):
-                    self.mem["plan"] = ["sun", *plan[:2]]
-                    self.funds = [max(0, f - c) for f, c in zip(self.funds, self.cost("sun"))]
-
+        if not self.regional or self.time < LATE_SECONDS:
+            saving = self.late_order()
+        if saving:
+            self.mem["plan"] = [saving, *plan[:2]]
+        if self.regional:
+            self.lab_contract()
+            self.trade_surplus()
         self.hire_team()
         # Working capital plus three concrete next costs. This is demand, not
         # a second wallet and never a grant of resources or a reservation twice.
@@ -168,14 +185,31 @@ class IndustryPolicy:
             budget[2] += 42
         self.mem["budget"] = budget
 
+    def late_order(self):
+        if (self.danger or "nova" not in self.techs or self.team["sunReserved"]
+                or self.deferred("sun") or not (silo := self.producer("silo")) or silo.get("charge")):
+            return
+        kind = ("fusion" if self.regional and "synthesis" in self.techs and self.afford("fusion")
+                and not self.deferred("fusion") else "sun")
+        if self.places < self.prices[kind].pop:
+            if self.regional and self.late:
+                self.places = 0  # Keep a partial reserve while expanding capacity.
+            return
+        self.places -= self.prices[kind].pop
+        if not self.pay_order("prepare", silo, kind, "есть свободные места и средства на поздний заказ"):
+            self.funds = [max(0, f - c) for f, c in zip(self.funds, self.cost(kind))]
+            return kind
+
     def hire_team(self):
-        post = self.post
-        if (post.get("ours") and post.get("room") and post.get("visible") and not post.get("contested")
-                and post.get("hireReady", 0) <= self.tick and self.time >= rules.HIRE_SECONDS
+        post = next((p for p in self.posts if staffed(p) and p.get("room") and p["pos"] not in self.islands
+                     and p.get("hireReady", 0) <= self.tick), {})
+        if (post and self.time >= rules.HIRE_SECONDS
                 and "gemcraft" in self.techs and self.sustainable("shooter") and self.places >= self.prices["shooter"].pop
                 and not self.reserved(self.base) and not self.deferred("shooter")
                 and sum(u["kind"] == "shooter" for u in self.friends) < 1 + (self.profile == "granite")
-                and self.pay_order("hire", self.base, "shooter", "удерживаю пост и могу оплачивать содержание")):
+                and self.afford("shooter", True)):
+            self.investment(self.command("hire", [self.base], post["pos"] if self.regional else None, product="shooter"),
+                            "удерживаю пост и могу оплачивать содержание")
             self.places -= self.prices["shooter"].pop
             self.funds[3] -= 2 * rules.UPKEEP["shooter"]
         if self.places < 1 or not (factory := self.producer("factory")):
@@ -200,7 +234,8 @@ class IndustryPolicy:
             return False
         for p in centers:
             builder = min(workers, key=lambda u: (u["order"] != "Свободен", self.geo.dist(self.position(u), p)))
-            if self.build(builder, kind, p):
+            allowed = (lambda site: self.annex_fits(site, p)) if self.regional and kind == "hq" else None
+            if self.build(builder, kind, p, site_allowed=allowed):
                 self.mem.setdefault("intent", {})["build:" + kind] = why
                 return True
         if kind not in ("port", "hq"):

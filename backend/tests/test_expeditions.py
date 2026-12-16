@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.balance import AIR, AREAS, CHARGES, PRODUCTS
+from app.balance import AIR, AREAS, CHARGES, LATE_CHARGES, PRODUCTS
 from app.grid import bit
 from app.model import public_world
 from app.simulation import Game
@@ -23,10 +23,18 @@ def step(g, ticks):
         g.step()
 
 
+def space(g, home, *, minimum=1, maximum=3, test=lambda _: True):
+    """Select a genuinely open tile. Starts are no longer tied to the left edge."""
+    occupied = g.blocks | {u.pos for u in g.actors.values()}
+    return next(p for p in g.geo.around(home, maximum)
+                if p not in occupied and g.geo.dist(p, home) >= minimum and test(p)
+                and g.geo.route(home, p, g.blocks) is not None)
+
+
 def test_shared_drone_vision_expires_and_is_not_global():
     g = sandbox("teams")
     h = g.board.homes[0]
-    station = g.spawn("station", 0, h - 2)
+    station = g.spawn("station", 0, space(g, h))
     dest = g.board.homes[1]
     command = dict(action="drone", ids=[station.id], at=list(g.geo.point(dest)))
     assert not g.eyes[0] & bit(dest)
@@ -49,13 +57,15 @@ def test_shared_drone_vision_expires_and_is_not_global():
 def test_passengers_resume_and_never_duplicate(reason):
     g = sandbox()
     h = g.board.homes[0]
-    pad = g.spawn("airfield", 0, h - 2)
+    pad = g.spawn("airfield", 0, space(g, h, maximum=2))
     workers = g.own(0)[2:5]
     workers[0].cargo = dict(kind="gold", amount=4)
     pop = g.state()["teams"][0]["pop"]
-    dest = h - 4
+    dest = space(g, h, minimum=5, maximum=7,
+                 test=lambda p: g.geo.dist(pad.pos, p) >= 5 and len([q for q in g.geo.adj[p]
+                                                                   if q not in g.blocks]) >= 2)
     command = dict(action="transport", ids=[pad.id, *(u.id for u in workers)], at=list(g.geo.point(dest)))
-    for p in (h, g.board.river[0], g.board.homes[1], next(iter(g.resources))):
+    for p in (h, min(g.board.walls), g.board.homes[1], next(iter(g.resources))):
         assert not g.issue(0, f"invalid-{p}", dict(command, at=list(g.geo.point(p))))[0]
     assert not g.issue(0, "overflow", dict(command, ids=command["ids"] + [g.own(0)[1].id]))[0]
     assert not g.issue(0, "duplicate", dict(command, ids=command["ids"] * 2))[0]
@@ -86,8 +96,8 @@ def test_passengers_resume_and_never_duplicate(reason):
 def test_research_dependencies_cancel_and_payment():
     g = sandbox()
     h = g.board.homes[0]
-    center = g.spawn("academy", 0, h - 2)
-    silo = g.spawn("silo", 0, h - 3)
+    center = g.spawn("academy", 0, space(g, h))
+    silo = g.spawn("silo", 0, space(g, h))
     tech = dict(action="research", ids=[center.id], product="standard")
     cmd = dict(action="prepare", ids=[silo.id], product="basic")
     assert not g.issue(0, "late", dict(tech, product="nova"))[0]
@@ -112,7 +122,11 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
                 if g.geo.dist(p, h) >= 18 and p not in g.blocks)
     silo = g.spawn("silo", 0, near)
     g.teams[0].upgrades.extend(CHARGES.values())
-    g.tick = g.truce_until - (PRODUCTS[kind].seconds + 1) * g.hz
+    # The longest fictional ability takes longer than the default peace.
+    # Extend only that fixture to exercise the exact tick before peace ends.
+    duration = (PRODUCTS[kind].seconds + 1) * g.hz
+    g.truce_until = max(g.truce_until, duration)
+    g.tick = g.truce_until - duration
     cmd = dict(action="prepare", ids=[silo.id], product=kind)
     assert g.issue(0, "pay", cmd)[0] and not g.issue(0, "pay", cmd)[0]
     step(g, PRODUCTS[kind].seconds * g.hz)
@@ -123,11 +137,11 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
     dest = hq.pos
     action = dict(action="activate", ids=[silo.id], at=list(g.geo.point(dest)))
     assert not g.issue(0, "hidden", action)[0]
-    g.own(0)[2].pos = dest - 3
+    g.own(0)[2].pos = space(g, dest)
     g.observe()
-    assert g.tick == g.hz * 119 and not g.issue(0, "early", action)[0]
+    assert g.tick == g.truce_until - g.hz and not g.issue(0, "early", action)[0]
     step(g, g.hz)
-    if kind == "sun":
+    if kind in LATE_CHARGES:
         assert not g.issue(0, "unmarked", action)[0]
         g.teams[0].drone = dict(pos=dest, origin=g.board.homes[0], start=g.tick, end=g.tick+g.hz)
         g.observe()
@@ -137,7 +151,7 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
     assert "origin" not in warning and "start" not in warning and not public_world(g, 2)["effects"]
     g.paused = True
     step(g, g.hz)
-    assert g.tick == g.hz * 120
+    assert g.tick == g.truce_until
     g.paused = False
     g = Game.restore(g.dump())
     hq = g.objects[hq.id]
@@ -160,8 +174,12 @@ def test_board_boundary_and_research(layout, edges):
     g = sandbox(layout)
     g.tick = g.truce_until
     h = g.board.homes[0]
-    silo = g.spawn("silo", 0, h - 2)
-    center = g.spawn("academy", 0, h - 3)
+    # Choose the sign once and leave room for the outside cell on the same row.
+    border = edges[-1] + 1
+    silo = g.spawn("silo", 0, space(g, h, maximum=6,
+                   test=lambda p: max(p % g.board.size, g.board.size - 1 - p % g.board.size) >= border))
+    sign = -1 if silo.pos % g.board.size >= border else 1
+    center = g.spawn("academy", 0, space(g, h))
     tech = dict(action="research", ids=[center.id], product="reach2")
     assert not g.issue(0, "skip", tech)[0]
     g.teams[0].upgrades.append("standard")
@@ -172,10 +190,11 @@ def test_board_boundary_and_research(layout, edges):
             step(g, PRODUCTS[item].seconds * g.hz)
         assert public_world(g, 0)["teams"][0]["radius"] == edge
         silo.charge = "basic"
-        dest = silo.pos + edge
-        g.eyes[0] |= bit(dest) | bit(dest + 1)
+        dest = silo.pos + sign * edge
+        assert g.geo.dist(dest, silo.pos) == edge and g.geo.dist(dest + sign, silo.pos) == edge + 1
+        g.eyes[0] |= bit(dest) | bit(dest + sign)
         order = dict(action="activate", ids=[silo.id], at=list(g.geo.point(dest)))
-        outside = dict(order, at=list(g.geo.point(dest + 1)))
+        outside = dict(order, at=list(g.geo.point(dest + sign)))
         ok, reason = g.issue(0, f"out{edge}", outside)
         assert not ok and "границы" in reason and not g.effects and silo.charge == "basic"
         assert g.issue(0, f"in{edge}", order)[0]

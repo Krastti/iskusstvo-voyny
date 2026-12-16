@@ -3,6 +3,7 @@
 from . import balance as rules
 from .industry_brain import IndustryPolicy
 from .modern_brain import ModernPolicy
+from .regional_brain import RegionalPolicy
 
 
 # A refusal changes the *next* plan. Do not retry the same item every tick.
@@ -17,7 +18,7 @@ def refusal(memory, order, message, tick, hz):
         memory.setdefault("deferred", {})[key] = tick + 20 * hz
 
 
-class AdaptivePolicy(IndustryPolicy, ModernPolicy):
+class AdaptivePolicy(RegionalPolicy, IndustryPolicy, ModernPolicy):
     def adaptive_strategy(self):
         mem = self.mem
         revision = self.view.get("terrainRevision", 0)
@@ -30,15 +31,20 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         if reason:
             mem["status"] = reason
         self.bases = [self.position(b) for b in self.built if b["kind"] == "hq"]
-        self.danger = [p for p in self.visible_threats if any(self.geo.dist(p, h) <= 14 for h in self.bases)]
-        mem.update(terrainRevision=revision, threatened=bool(self.danger))
+        nearby = [p for p in self.visible_threats if any(self.geo.dist(p, h) <= 14 for h in self.bases)]
+        # Nearby figures on another island cannot reach an HQ on foot.
+        # Acknowledge the sighting once without recalling mainland units
+        # across open water on every council tick.
+        self.danger = [p for p in nearby if p not in self.islands]
+        mem.update(terrainRevision=revision, threatened=bool(nearby))
         for key in ("deferred", "blocked", "resting"):
             mem[key] = {k: t for k, t in mem.get(key, {}).items() if t > self.tick}
         if not self.base:
             return self.recover_headquarters()
 
         self.sources = [u for u in self.view["entities"] if u["kind"] in rules.RESOURCES and u["hp"]
-                        and str(u["id"]) not in mem["blocked"] and self.safe_deposit(u)]
+                        and str(u["id"]) not in mem["blocked"] and self.position(u) not in self.islands
+                        and self.safe_deposit(u)]
         if not self.post:
             # The paired trials remove the trading post. Reconnaissance of
             # the terrain still makes sense; do not grant trading rights.
@@ -50,8 +56,14 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         if "walk" not in mem:
             route = self.geo.route(self.home, self.post["pos"], self.blocks, budget=2200)
             mem["walk"] = len(route) if route is not None else self.geo.size
-        if (not self.danger and not self.deferred("sail", "ship") and self.time >= mem.get("regroupUntil", 0)):
+        island_posts = [post for post in self.posts if post["pos"] in self.islands]
+        if island_posts:
+            self.island_traders(island_posts)
+        elif not self.danger and not self.deferred("sail", "ship") and self.time >= mem.get("regroupUntil", 0):
             self.plan_navies()
+        if self.regional:
+            self.manage_landmarks()
+            self.late_council()
         self.expansion_site = self.new_district()
         goal, why, target = self.choose_objective()
         self.invest(goal)
@@ -65,6 +77,8 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         result = self.deploy(goal, why, target)
         if changed:
             self.mem["status"] = reason
+        elif self.regional and self.late_message:
+            self.mem["status"] = self.late_message
         return result
 
     def recover_headquarters(self):
@@ -155,7 +169,7 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         if self.expansion_site and self.time >= 100:
             _, why = self.expansion_site
             offer(53 + self.weights.industry // 5, "Расширение", why)
-        if self.naval and not self.captain and self.fog[self.naval[0]] != "2" and army > 2:
+        if self.naval and not self.islands and not self.captain and self.fog[self.naval[0]] != "2" and army > 2:
             offer(63 + 4*(self.profile == "cedar"), "Береговая разведка",
                   "морской путь короче, проверю берег для порта", self.naval[0])
         if army and self.time >= (40 if m["walk"] <= self.geo.size * .44 else 55) and self.fog[center] == "0":
@@ -182,6 +196,8 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         if (self.danger or self.stock["hq"] != len(self.bases) or len(self.bases) >= 3
                 or self.deferred("hq")):
             return
+        if self.regional:
+            return self.regional_district()
         if self.naval and not self.stock["port"]:
             shore = self.naval[0]
             if self.fog[shore] == "2" and not self.in_district(shore):
@@ -210,7 +226,7 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         # Only a genuinely visible structure on an active, shared board mark
         # can consume the expensive tile effect. Never use last-seen markers.
         silo = active.get("silo")
-        if silo and silo.get("charge") == "sun" and not self.deferred("activate"):
+        if silo and silo.get("charge") in rules.LATE_CHARGES and not self.deferred("activate"):
             visible = [u for u in self.enemy if u["kind"] in rules.BUILDINGS
                        and self.fog[self.position(u)] == "2"
                        and self.geo.square_distance(self.position(silo), self.position(u)) <= self.team["radius"]**2]
@@ -228,7 +244,7 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
 
         if not self.deferred("support") and "coordination" in self.techs:
             self.plan_signal(active)
-        if not self.danger and target is not None and self.time >= self.mem.get("regroupUntil", 0):
+        if not self.danger and target is not None and self.time >= self.mem.get("regroupUntil", 0) and target not in self.islands:
             self.airlift(active.get("airfield"), target)
         if self.time >= self.mem.get("surveyAfter", 0) and self.funds[4] >= 2 * rules.AIR["droneCost"]:
             self.survey(active, self.foe, "проверяю сведения о дальнем секторе")
@@ -259,7 +275,7 @@ class AdaptivePolicy(IndustryPolicy, ModernPolicy):
         for step in range(min(radius, distance), saving - 1, -3):
             point = self.geo.cell(x + (tx-x)*step//distance, y + (ty-y)*step//distance)
             for p in self.geo.around(point, 3):
-                if (room(p) and self.fog[p] != "0" and self.geo.square_distance(origin, p) <= radius**2
+                if (room(p) and p not in self.islands and self.fog[p] != "0" and self.geo.square_distance(origin, p) <= radius**2
                         and distance - self.geo.dist(p, target) >= saving
                         and sum(map(room, self.geo.around(p, 2))) >= len(group)):
                     self.investment(self.command("transport", [pad, *group], p),

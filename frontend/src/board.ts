@@ -11,7 +11,7 @@ export function insideZone(s: State, kind: Building | null, [x, y]: Point): bool
 }
 
 export function requiresMark(t: Team | null, e?: Entity): boolean {
-  return e?.kind === "platform" || (!!t?.industry && e?.charge === "sun");
+  return e?.kind === "platform" || (!!t?.industry && (e?.charge==="sun" || e?.charge==="fusion"));
 }
 
 export function litCell(s: State, t: Team, [x, y]: Point): boolean {

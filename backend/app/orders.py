@@ -2,7 +2,7 @@
 
 from .balance import (
     BARTER, CAMPAIGN_NEEDS, CAMPAIGN_ONLY, INDUSTRY_ONLY, SUPPORT,
-    CHARGES,
+    CHARGES, LAB_UNITS, LATE_CHARGES,
     EXCHANGE_SECONDS,
     HIRE_SECONDS,
     LEGACY_HIRE,
@@ -28,7 +28,7 @@ from .balance import (
 )
 from .model import Command
 from .campaign import highlighted
-from .market import hiring_cell, plaza
+from .market import hiring_cell, landmarks, plaza, posts, refund_lab, self_study, site
 from .expeditions import fly, return_home, start_zone
 from .grid import bit
 from .shipping import sail, coast
@@ -62,7 +62,7 @@ def spend(team, price):
 
 def cancel(game, side, building, index):
     team = game.teams[side]
-    if team.campaign and building.charge == "sun" and not building.queue and index is None:
+    if team.campaign and building.charge in LATE_CHARGES and not building.queue and index is None:
         building.charge = None
         return "Готовый заряд списан, места освобождены. Материалы не возвращены"
     if building.remaining:
@@ -100,6 +100,38 @@ def slots(game, target, units, blocked, occupied):
     return assigned
 
 
+def lab_order(game, side, cmd, group, own, dest):
+    team, product = game.teams[side], cmd.product
+    require(dest is not None and dest == game.board.laboratory,
+            "Укажите заброшенную лабораторию")
+    require(len(group) == 1 and group[0].kind == "hq" and not group[0].remaining,
+            "Нужен готовый штаб")
+    if cmd.action == "cancel":
+        require(team.lab_job, "В лаборатории нет заказа")
+        refund_lab(team)
+        return "Заказ отменён · материалы возвращены"
+    square = plaza(game, side, dest)
+    require(not game.truce, "До 2:00 лаборатория закрыта")
+    require(square["ours"], "Сначала займите заброшенную лабораторию")
+    require(square.get("staffed"), "Удерживайте лабораторию без соперников")
+    require(not team.lab_job, "Лаборатория выполняет ваш предыдущий заказ")
+    if cmd.action == "research":
+        require("nova" in team.upgrades, "Сначала завершите предыдущее исследование")
+        require(product not in team.upgrades and
+                not any(q["product"] == product for u in own for q in u.queue),
+                "Уже изучено или исследуется")
+        price = team.prices["archive"]
+    else:
+        price = team.prices[product]
+        pop, cap = team.capacity(own)
+        require(pop + price.pop <= cap, f"Нужно свободных мест в армии: {price.pop}")
+        require(square.get("room"), "Освободите центр лаборатории")
+    spend(team, price)
+    team.lab_job = dict(product=product, end=game.tick + game.hz * price.seconds)
+    game.notice(side, "Лаборатория: " + price.label + " · заказ принят", dest)
+    return price.label + ": в очереди лаборатории"
+
+
 def execute(game, side: int, cmd: Command):
     group = [game.objects.get(i) for i in cmd.ids]
     require(all(obj is not None and obj.side == side for obj in group), "Выберите свои объекты")
@@ -125,6 +157,10 @@ def execute(game, side: int, cmd: Command):
             require(need in team.upgrades, f"Нужно исследование «{PRODUCTS[need].label}»")
         if product == "coordination":
             require(game.tick >= SUPPORT["unlock"] * game.hz, "Изучение доступно с 8:00")
+    if (action == "hire" and product in LAB_UNITS or
+            action == "research" and product == "synthesis" and dest is not None or
+            action == "cancel" and dest is not None):
+        return lab_order(game, side, cmd, group, own, dest)
     if action == "support":
         require(team.campaign and len(group) == 1 and obj.kind == "platform"
                 and not obj.remaining, "Выберите готовую артиллерию")
@@ -152,7 +188,7 @@ def execute(game, side: int, cmd: Command):
             require(product in CHARGES and CHARGES[product] in team.upgrades, "Сначала изучите эту ступень")
             require(not obj.charge and not obj.queue, "В шахте уже есть заряд")
             price = team.prices[product]
-            if team.campaign and product == "sun":
+            if team.campaign and product in LATE_CHARGES:
                 require(not team.sun_reserved(own), "У стороны уже есть ядерный заряд или его заказ")
                 pop, cap = team.capacity(own)
                 require(pop + price.pop <= cap, f"Нужно свободных мест в армии: {price.pop}")
@@ -162,19 +198,20 @@ def execute(game, side: int, cmd: Command):
         require(not game.truce, "До 2:00 действует перемирие")
         require(obj.charge in CHARGES, "Сначала подготовьте заряд")
         require(game.eyes[side] & bit(dest), "Сначала разведайте область")
-        if team.industry and obj.charge == "sun":
+        if team.industry and obj.charge in LATE_CHARGES:
             require(highlighted(game, side, dest), "Эту клетку не подсвечивает дружественный дрон")
         radius = board_radius(game.board.size, team.upgrades)
         require(game.geo.square_distance(obj.pos, dest) <= radius ** 2,
                 f"Вне границы: дальность {radius} кл. Укажите точку ближе или изучите дальность")
         start_zone(game, side, dest, obj.charge, obj.pos)
-        if team.campaign and obj.charge == "sun":
+        if team.campaign and obj.charge in LATE_CHARGES:
             team.sun_uses += 1
         obj.charge = None
         return "Область отмечена"
     if action in ("exchange", "hire"):
-        square = plaza(game, side)
-        require(square, "На этой карте нет торгового поста")
+        pos = dest if dest is not None else game.board.post
+        require(pos in posts(game.board), "На этой карте нет торгового поста в указанной клетке")
+        square = plaza(game, side, pos)
         if action == "hire":
             threshold = HIRE_SECONDS if team.modern else LEGACY_HIRE
             require(game.tick >= threshold * game.hz, f"Стрелок доступен с {threshold // 60}:00")
@@ -193,7 +230,7 @@ def execute(game, side: int, cmd: Command):
             pop, cap = team.capacity(own)
             require(not price.pop or pop + price.pop <= cap, "Не хватает мест. Постройте " +
                     ("казармы" if team.modern else "жильё"))
-            pos = hiring_cell(game)
+            pos = hiring_cell(game, pos)
             require(pos is not None, "Освободите центр торгового поста")
             spend(team, price)
             game.spawn("shooter", side, pos)
@@ -206,9 +243,9 @@ def execute(game, side: int, cmd: Command):
         require(team.wood >= cost, f"Нужно древесины: {cost}")
         team.wood -= cost
         setattr(team, product, getattr(team, product) + count)
-        game.market["ready"][side] = game.tick + EXCHANGE_SECONDS * game.hz
+        site(game, pos)["ready"][side] = game.tick + EXCHANGE_SECONDS * game.hz
         message = f"Пост: −{cost} древесины, +{count} ({MATERIALS[product]})"
-        game.notice(side, message, game.board.post)
+        game.notice(side, message, pos)
         return message
     if action == "trade":
         require(len(group) == 1 and obj.kind == "depot" and not obj.remaining, "Нужен готовый склад")
@@ -246,6 +283,9 @@ def execute(game, side: int, cmd: Command):
         price = team.prices[product]
         if action == "research":
             require(product in UPGRADES, "Выберите улучшение")
+            if product == "synthesis":
+                require(self_study(game, side), "Только Реактор изучает это без захвата лаборатории")
+                require(not team.lab_job or team.lab_job["product"] != product, "Уже исследуется в лаборатории")
             require(
                 product not in team.upgrades
                 and not any(task["product"] == product for u in own for task in u.queue),
@@ -282,9 +322,8 @@ def execute(game, side: int, cmd: Command):
             if product == "well":
                 require("drilling" in team.upgrades, "Изучите бурение в исследовательском центре")
         require(game.eyes[side] & bit(dest), "Сначала разведайте место стройки")
-        if game.board.post is not None:
-            require(game.geo.square_distance(dest, game.board.post) > POST_RADIUS ** 2,
-                    "Оставьте торговую площадь свободной")
+        require(all(game.geo.square_distance(dest, p) > POST_RADIUS ** 2 for p in landmarks(game.board)),
+                "Оставьте торговую площадь и лабораторию свободными")
         require(dest not in game.board.bridges, "Нельзя строить на переправе")
         require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
         if team.campaign and product != "hq":

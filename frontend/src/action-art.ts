@@ -8,8 +8,26 @@ export function actions(s:State, tick:number, palette:number[][], draw:Draw) {
     const {pos, from, kind, side}=event;
     if(s.fog[pos]!=="2" || (from!=null && s.fog[from]!=="2")) continue;
     const age=(tick-event.tick)/s.hz;
+    const x=pos%s.size, z=Math.floor(pos/s.size);
+    if(side<0) {
+      // An anonymous board flash, visible only where the server witnessed it.
+      // Keep at least a third of a second of readable animation even at ×8.
+      const f=age/Math.max(1,s.speed*.35);
+      if(f<0 || f>=1)continue;
+      const violet=kind==="fusion", gold=kind==="sun";
+      const tint=violet ? 0xc870ff : gold ? 0xffc539 : kind==="pulse" ? 0x7af9ff : 0xff6d3e;
+      const rays=violet ? 28 : gold ? 22 : 14;
+      for(let i=0;i<rays;i++) {
+        const a=i*2*Math.PI/rays, r=f*(violet ? 3.8 : gold ? 2.8 : 1.8);
+        const d=(gold || violet ? .53 : .36)*(1-f);
+        draw(x+Math.cos(a)*r,.33+Math.sin(f*Math.PI)*(1+i%3)*.51,
+             z+Math.sin(a)*r,d,d,d,i%2 ? tint : violet ? 0x9feaff : 0xffebb2);
+        if(violet)draw(x+Math.cos(a)*r*.58,.18,z+Math.sin(a)*r*.58,d,.085,d,0xf6e4ff);
+      }
+      continue;
+    }
     if(age<0 || age>=1)continue;
-    const x=pos%s.size, z=Math.floor(pos/s.size), color=palette[side][0];
+    const color=palette[side][0];
     if(kind==="fall"){
       // A low, spreading pile of faction-coloured blocks, fading to nothing.
       for(let j=0;j<6;j++){

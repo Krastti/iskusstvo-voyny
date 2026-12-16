@@ -1,11 +1,13 @@
 // Web Audio only. Mix the public terrain near the camera, never private simulation data.
 import { flightMix, type Hum } from "./flights.ts";
+import { impactSample, type Impact } from "./impact-audio.ts";
 import type { Command, Point, State } from "./types";
 
 type Settings = { effects: number; ambience: number; muted: boolean };
 type Cue = "select" | "order" | "refused" | "foundation" | "complete" | "contact" | "finish"
   | "chop" | "mine" | "shot" | "survey" | "return" | "takeoff" | "land"
-  | "launch" | "basic" | "pulse" | "sun";
+  | "launch" | "basic" | "pulse";
+type Sound = Cue | Impact;
 const key = "rts.audio.v1";
 const clamp = (n: unknown, fallback: number) =>
   typeof n === "number" && Number.isFinite(n) ? Math.min(100, Math.max(0, n)) : fallback;
@@ -26,10 +28,25 @@ function preferences(): Settings {
 
 // A frame may contain all 200 units. Reduce them to at most one contact sound;
 // even the redacted "hit" animation must still have two currently visible endpoints.
-export function cues(previous: State | undefined, current: State): Cue[] {
+export function cues(previous: State | undefined, current: State): Sound[] {
   if (!previous || previous.match !== current.match || current.tick < previous.tick) return [];
-  if (current.result) return previous.result ? [] : ["finish"];
-  if (current.paused || previous.result) return [];
+  if (previous.result) return [];
+  const impacts: Sound[] = [];
+  if (!current.paused) {
+    // The flash is filtered both at event time and at serialization. The
+    // warning alone never proves that an impact occurred in sight. The tick
+    // interval is half-open because events are raised before tick++.
+    for (const f of current.flashes ?? []) {
+      if (f.side < 0 && f.tick >= previous.tick && f.tick < current.tick && current.fog[f.pos] === "2" &&
+          ["basic", "pulse", "sun", "fusion"].includes(f.kind)) impacts.push(f.kind as Sound);
+    }
+    // Historical frames did not have a flash list at all.
+    if (!current.flashes) for (const e of previous.effects ?? []) {
+      if (e.end > previous.tick && e.end <= current.tick && current.fog[e.pos] === "2") impacts.push(e.kind);
+    }
+  }
+  if (current.result) return [...impacts, "finish"];
+  if (current.paused) return [];
   const visible = ([x, y]: Point) => current.fog[y * current.size + x] === "2";
   const recent = new Set<Cue>();
   const last = previous.events.at(-1)?.id ?? 0;
@@ -50,9 +67,6 @@ export function cues(previous: State | undefined, current: State): Cue[] {
     if (e.origin == null || e.start == null || e.start < previous.tick) continue;
     if (!previous.effects?.some(p=>p.origin===e.origin && p.start===e.start)) recent.add("launch");
   }
-  for (const e of previous.effects ?? []) {
-    if (e.end > previous.tick && e.end <= current.tick && current.fog[e.pos] === "2") recent.add(e.kind);
-  }
   const old = new Map(previous.entities.filter(e => e.side !== -1).map(e => [e.id, e]));
   for (const e of current.entities) {
     if (e.side === -1) continue;
@@ -65,14 +79,14 @@ export function cues(previous: State | undefined, current: State): Cue[] {
       else if (e.cargo.kind!=="oil") recent.add("mine");
     }
   }
-  return [...recent];
+  return [...recent, ...impacts];
 }
 
 const cooldown: Record<Cue, number> = {
   select: 0.1, order: 0.12, refused: 0.22, foundation: 0.35,
   complete: 0.32, contact: 0.28, finish: 1.5,
   chop:.39, mine:.43, shot:.28, survey:.32, return:.25, takeoff:.36, land:.35,
-  launch:.4, basic:.36, pulse:.4, sun:.55,
+  launch:.4, basic:.36, pulse:.4,
 };
 // Frequency (start → end), relative start and duration (seconds), timbre.
 type Note = [number, number, number, number, OscillatorType];
@@ -93,14 +107,13 @@ const notes: Record<Cue, Note[]> = {
   launch: [[92,530,0,.57,"triangle"], [169,900,.095,.34,"sine"]],
   basic: [[164,43,0,.6,"triangle"], [78,35,.055,.46,"sine"]],
   pulse: [[1070,352,0,.52,"sine"], [630,1440,.18,.40,"sine"]],
-  sun: [[118,36,0,1.52,"triangle"], [162,41,.19,.97,"sine"], [92,32,.41,1.15,"triangle"]],
   finish: [[294, 294, 0, .34, "triangle"], [440, 440, .16, .34, "sine"],
     [587, 587, .32, .53, "sine"], [740, 740, .42, .66, "sine"]],
 };
 
 // A shoreline counts once irrespective of how many cells describe it.
 // Unexplored water and all non-visible trees remain silent.
-export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog" | "biomes"> & { sea?: number[] },
+export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog" | "biomes"> & { sea?: number[]; forest?: number[] },
                             [x, y]: Point, scale: number) {
   const falloff = (d: number) => {
     const t = Math.max(0, 1 - d / 16);
@@ -111,7 +124,7 @@ export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "enti
   // Terrain coordinates are sorted. Restrict a large sea to the rows close enough to hear.
   const lo = Math.max(0, Math.floor(y - 16)) * state.size;
   const hi = (Math.ceil(y + 16) + 1) * state.size;
-  for (const cells of [state.river, state.lakes, state.sea ?? []]) {
+  for (const cells of [state.river, state.lakes, state.sea ?? [], state.forest ?? []]) {
     let a = 0, b = cells.length;
     while (a < b) {
       const m = (a + b) >>> 1;
@@ -121,7 +134,10 @@ export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "enti
       const p = cells[i];
       if (state.fog[p] === "0") continue;
       const dx = p % state.size - x, dy = Math.floor(p / state.size) - y;
-      distance = Math.min(distance, dx * dx + dy * dy);
+      if (cells === state.forest) {
+        if (state.fog[p] === "2") forest += falloff(Math.hypot(dx,dy));
+        if (forest >= 5) break;
+      } else distance = Math.min(distance, dx * dx + dy * dy);
     }
   }
   for (const e of state.entities) {
@@ -151,7 +167,7 @@ type Layer = "wind" | "trees" | "water" | "desert";
 const accents: Partial<Record<Cue,[number,number,number]>> = {
   chop:[730,.085,.38], mine:[2600,.066,.19], shot:[3700,.17,.42],
   contact:[1580,.105,.23], launch:[680,.58,.41], basic:[640,.54,.50],
-  sun:[490,1.43,.57], pulse:[3410,.25,.13], land:[260,.22,.21],
+  pulse:[3410,.25,.13], land:[260,.22,.21],
 };
 
 class Mixer {
@@ -163,6 +179,8 @@ class Mixer {
   private mix = { wind: .6, water: 0, trees: 0, desert: 0 };
   private engines: Partial<Record<Hum,GainNode>> = {};
   private noise?: AudioBuffer;
+  private impactBuffers = new Map<Impact, AudioBuffer>();
+  private impactVoices = new Set<AudioBufferSourceNode>();
   private previous?: State;
   private last = new Map<Cue, number>();
   private voices = 0;
@@ -314,9 +332,35 @@ class Mixer {
     this.background?.gain.setTargetAtTime(level, context.currentTime, .055);
   }
 
-  private play(cue: Cue) {
+  private stopImpacts() {
+    for (const source of this.impactVoices) source.stop();
+    this.impactVoices.clear();
+  }
+
+  private play(cue: Sound) {
     const ctx = this.context, fx = this.fx;
     if (!ctx || !fx || ctx.state !== "running" || this.settings.muted || !this.settings.effects) return;
+    if (cue === "sun" || cue === "fusion") {
+      let buffer = this.impactBuffers.get(cue);
+      if (!buffer) {
+        const sample = impactSample(cue, ctx.sampleRate);
+        buffer = ctx.createBuffer(1, sample.length, ctx.sampleRate);
+        buffer.getChannelData(0).set(sample);
+        this.impactBuffers.set(cue, buffer);
+      }
+      // One source per event, independent of the contact/chop voice limit.
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      const gain = ctx.createGain();
+      gain.gain.value = .78 / (1 + this.impactVoices.size);
+      this.impactVoices.add(source);
+      source.onended = () => {
+        source.disconnect(); gain.disconnect(); this.impactVoices.delete(source);
+      };
+      source.connect(gain).connect(fx);
+      source.start();
+      return;
+    }
     const now = ctx.currentTime;
     if (now - (this.last.get(cue) ?? -Infinity) < cooldown[cue]) return;
     if (this.voices >= 7 && cue !== "finish") return;
@@ -361,6 +405,8 @@ class Mixer {
   }
 
   update(state: State) {
+    if (state.paused || this.previous?.match !== state.match || state.tick < this.previous.tick)
+      this.stopImpacts();
     const playing = !state.paused && !state.result;
     if (this.playing !== playing) {
       this.playing = playing;
@@ -379,6 +425,7 @@ class Mixer {
   leave() {
     this.playing = false;
     this.silenceAir();
+    this.stopImpacts();
     this.previous = undefined;
     this.last.clear();
     this.levels();

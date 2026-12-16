@@ -57,7 +57,7 @@ def balanced(board, reached):
     contents = {k for k, p, _ in board.nodes if p in board.heart}
     if not {*DEPOSITS, "oil"} <= contents or min(geo.dist(board.post, p) for p in board.heart) < 5:
         return False
-    if len(board.homes) == 8:
+    if len(board.homes) == 8 and board.version < 7:
         metrics = routes(board, reached)
         # Compare starts individually AND each preassigned pair (also in FFA).
         for key, maximum, tolerance in (("partner", 115, 32), ("coast", 38, 17), ("center", 156, 35)):

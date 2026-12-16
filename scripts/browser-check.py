@@ -179,7 +179,7 @@ def start(page, layout, watch=False):
     page.locator("#battle").wait_for()
     expected = 2 if layout == "duel" else 8 if layout in ("eight", "pairs") else 4
     page.wait_for_function("l => meter.layout === l && meter.tick > 0", arg=layout)
-    assert page.evaluate("meter.size") == {2:80, 4:128, 8:256}[expected]
+    assert page.evaluate("meter.size") == {2:80, 4:128, 8:196}[expected]
     assert len(page.evaluate("meter.homes")) == expected
     assert page.evaluate("meter.visible") == (expected if watch else 1)
     assert page.evaluate("meter.alliances") == (

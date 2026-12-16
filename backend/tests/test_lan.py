@@ -179,9 +179,10 @@ def test_private_compact_frames_restore_terrain_on_change_and_reconnect():
         try:
             guest.compact = True
             first = room.view(guest)
-            assert first["walls"] and first["biomes"]
+            assert first["walls"] and first["biomes"] and first["forest"]
             second = room.view(guest)
-            assert "walls" not in second and "sea" not in second
+            assert "walls" not in second and "sea" not in second and "forest" not in second
+            assert second["wildlife"] == first["wildlife"] and second["posts"] == first["posts"]
             assert second["lan"]["sameTerrain"] and second["fog"] == first["fog"]
             assert "entities" in second and "walls" in room.view(host)
             room.game.terrain_revision = getattr(room.game, "terrain_revision", 0) + 1
@@ -217,6 +218,36 @@ def test_lan_rate_switch_and_pause_preserve_tick_fraction(monkeypatch):
             ask(room, host, "speed", speed=2)
             ask(room, host, "pause", paused=False)
             assert room.debt == pytest.approx(1.125)
+        finally:
+            await room.shutdown()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("layout,n,side", [("ffa", 4, 1), ("pairs", 8, 7)])
+def test_resigning_cancels_own_lab_order_but_not_an_allys_control(layout, n, side):
+    from app.market import landmarks, site, self_study
+
+    async def run():
+        room, host, guest = lobby(layout, n, side)
+        ask(room, guest, "ready-up", ready=True)
+        ask(room, host, "begin")
+        try:
+            game = room.game
+            assert game.board.laboratory and len(game.board.posts) >= 2
+            assert self_study(game, side) is (side == 7)  # manual Reactor
+            owner = game.alliances[side]
+            for p in landmarks(game.board):
+                site(game, p).update(owner=owner, claim=owner, held=1)
+            game.teams[side].lab_job = dict(product="warden", end=12000)
+            private = room.view(host)
+            assert all("owner" not in record and "claim" not in record and "held" not in record
+                       for record in [*private["posts"], private["laboratory"]] if not record["visible"])
+            ask(room, guest, "surrender")
+            assert game.teams[side].lab_job is None
+            expected = owner if layout == "pairs" else None
+            for p in landmarks(game.board):
+                assert site(game, p)["owner"] == site(game, p)["claim"] == expected
         finally:
             await room.shutdown()
 

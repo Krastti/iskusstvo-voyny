@@ -39,11 +39,13 @@ test("Guest view swaps seat labels, never entity IDs, coordinates, alliances or 
 });
 
 test("Only unchanged terrain may be reused, and only on the same player's socket", () => {
-  const prior = {match:"a", lan:{side:0}, walls:[1], sea:[2], bridges:[4], fog:"2222", entities:[{id:7}]};
-  const frame = {match:"a", lan:{side:0, sameTerrain:true}, fog:"0001", entities:[]};
+  const prior = {match:"a", lan:{side:0}, walls:[1], forest:[1], wildlife:[{id:2}], sea:[2], bridges:[4], fog:"2222", entities:[{id:7}]};
+  const frame = {match:"a", lan:{side:0, sameTerrain:true}, fog:"0001", wildlife:[], entities:[]};
   const next = asPlayer(structuredClone(frame), prior);
   assert.deepEqual(next.walls,[1]);
   assert.deepEqual(next.sea,[2]);
+  assert.deepEqual(next.forest,[1]);
+  assert.deepEqual(next.wildlife,[]);
   assert.deepEqual(next.bridges,[4]);
   assert.equal(next.fog,"0001");
   assert.deepEqual(next.entities,[]);

@@ -3,16 +3,17 @@
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-VERSION = "local-8"
+VERSION = "local-9"
 SPEEDS = (0.5, 1, 2, 4, 8)
-BUILD_RADIUS = {80: 14, 128: 18, 256: 32}
+BUILD_RADIUS = {80: 14, 128: 18, 196: 26, 256: 32}
 DISTRICT_RADII = (3, 5, 8)
 MINE_PERIOD, MINE_YIELD = 8, 3
 ANNEX_HP, ANNEX_FORCE = 1550, 2
 HQ_PERIOD, HQ_ORE, HQ_WOOD = 60, 20, 8
 UPKEEP_PERIOD = 30
-UPKEEP = {"heavy": 2, "shooter": 1}
+UPKEEP = {"heavy": 2, "shooter": 1, "warden": 2, "specter": 2}
 UNPAID_PERCENT = 60
+LATE_CHARGES = ("sun", "fusion")
 SUN_SLOTS = 3
 SUN_STEP = dict(ore=32, crystal=10, oil=8)
 # A late board action. It changes counters on highlighted tiles; there is no
@@ -33,7 +34,7 @@ MODERN_SUPPLY = dict(SUPPLY, hq=0, house=0, barracks=6)
 BASE_SLOTS = 8
 START_WOOD = 90
 SHIPPING = dict(pickup=7, seats=8, speed=5)
-HELI_RADIUS = {80: 22, 128: 32, 256: 42}
+HELI_RADIUS = {80: 22, 128: 32, 196: 38, 256: 42}
 MINING = {"crystal": "gemcraft", "gold": "goldcraft"}
 YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks", "platform", "mine")
 # Guaranteed starting deposits stay separate: surface oil requires exploration.
@@ -43,14 +44,15 @@ WELL_PERIOD = 8
 AIR = dict(droneCost=4, flightCost=8, seats=3, pickup=7, reveal=10,
            survey=18, travel=8, rest=16)
 # Prices and durations are game values, not physical characteristics.
-CHARGES = {"basic": "standard", "pulse": "disrupt", "sun": "nova"}
+CHARGES = {"basic": "standard", "pulse": "disrupt", "sun": "nova", "fusion": "synthesis"}
 AREAS = {
     "basic": dict(radius=3, warning=5, points=75, pause=0),
     "pulse": dict(radius=5, warning=6, points=0, pause=35),
     "sun": dict(radius=7, warning=14, points=580, pause=0),
+    "fusion": dict(radius=10, warning=20, points=750, pause=0),
 }
 # Discrete board limits. Both the HUD and commanders consume the same radius.
-REACH = {80: (20, 30, 40), 128: (32, 48, 64), 256: (64, 96, 128)}
+REACH = {80: (20, 30, 40), 128: (32, 48, 64), 196: (49, 74, 98), 256: (64, 96, 128)}
 LEGACY_HIRE = 15 * 60
 HIRE_SECONDS = 5 * 60
 
@@ -71,9 +73,10 @@ UNITS = ("worker", "scout", "guard", "runner", "medic", "heavy")
 BUILDINGS = tuple(SUPPLY)
 UPGRADES = ("fortify", "tools", "armor", "power", "carpentry", "carts")
 JOBS = {"hq": ("worker", "fortify", "carpentry", "carts"), "factory": UNITS[1:], "lab": UPGRADES[1:4]}
-UNITS += ("shooter",)  # Exclusive to the post, never a factory job.
+LAB_UNITS = ("warden", "specter")
+UNITS += ("shooter", *LAB_UNITS)  # Exclusive to neutral plazas; never factory jobs.
 TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt",
-        "reach1": "standard", "reach2": "reach1"}
+        "reach1": "standard", "reach2": "reach1", "synthesis": "nova"}
 JOBS["academy"] = (*TECH, "coordination")
 JOBS["yard"] = (*MINING.values(), "charter", "mining", "district1", "district2")
 INDUSTRY_ONLY = ("mine", "mining", "district1", "district2")
@@ -136,6 +139,16 @@ PRODUCTS = {
     "standard": Price("Обычная ракета", 45, 15, 28, "Открывает первую ступень шахты."),
     "disrupt": Price("Подавление", 75, 35, 40, "Временно приостанавливает работу зданий."),
     "nova": Price("Ядерная ракета", 160, 70, 90, "Открывает поздний заряд с длительным предупреждением.", gold=21),
+    "synthesis": Price("Термоядерный заряд", 0, 450, 120,
+                       "Реактор: собственное исследование без захвата лаборатории."),
+    "archive": Price("Термоядерный заряд", 0, 75, 60,
+                     "Доступ всем генералам после захвата заброшенной лаборатории.", gold=20),
+    "fusion": Price("Термоядерный заряд", 185, 135, 125,
+                    "Расширенная область эффекта. Общий резерв и рост цены с ядерным зарядом.", oil=60),
+    "warden": Price("Оплот", 72, 42, 48, "Прочный защитник лаборатории. Медленно перемещается.",
+                    210, 3, 0.9, 3, 16, 2.5, gold=35),
+    "specter": Price("Призрак", 46, 56, 38, "Быстрый разведчик с обширным обзором. Менее вынослив.",
+                     76, 2, 0.32, 4, 10, 1.6, 15, gold=28),
     "basic": Price("Обычный заряд", 22, 8, 24, "Небольшая отмеченная область.", oil=8),
     "pulse": Price("Импульс", 30, 10, 32, "Временная остановка зданий без потери прочности.", oil=12),
     "sun": Price("Ядерный заряд", 130, 45, 90, "Большая область, заметное предупреждение.", oil=42),
@@ -288,9 +301,12 @@ ORDERS = {
 @lru_cache(maxsize=32)
 def campaign_products(uses, industry=False):
     catalog = INDUSTRY_PRODUCTS if industry else MODERN_PRODUCTS
-    base = catalog["sun"]
-    extra = {key: getattr(base, key) + step * uses for key, step in SUN_STEP.items()}
-    return {**catalog, "sun": replace(base, pop=SUN_SLOTS, **extra)}
+    prices = catalog.copy()
+    for kind in LATE_CHARGES:
+        base = catalog[kind]
+        extra = {key: getattr(base, key) + step * uses for key, step in SUN_STEP.items()}
+        prices[kind] = replace(base, pop=SUN_SLOTS, **extra)
+    return prices
 
 
 def rules():

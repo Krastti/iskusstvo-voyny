@@ -43,15 +43,15 @@ with sync_playwright() as pw:
     page.goto(site,wait_until="networkidle")
     page.locator('[data-ui="watch"]').click()
     page.locator('select[name="layout"]').select_option("pairs")
-    page.locator('input[name="seed"]').fill("0")
+    page.locator('input[name="seed"]').fill(os.getenv("MAP_SEED", "0"))
     page.get_by_role("button",name="Начать матч").click()
-    page.wait_for_function("window.lastWorld?.size===256 && document.querySelector('#speed')",timeout=60000)
+    page.wait_for_function("window.lastWorld?.size===196 && document.querySelector('#speed')",timeout=60000)
     page.wait_for_timeout(2000)
     # Coast and a populated coastal start in one isometric view.
     state=page.evaluate("window.lastWorld")
     print("first state",state["tick"],len(state["entities"]),flush=True)
     x,y=state["homes"][2]
-    sea=state["sea"]
+    sea=state["sea"] or [y*state["size"] + x]
     size=state["size"]
     q=min(sea,key=lambda p:(p%size-x)**2+(p//size-y)**2)
     cx,cy=round(.67*x+.33*(q%size)),round(.67*y+.33*(q//size))
@@ -69,9 +69,9 @@ with sync_playwright() as pw:
         page.locator("#speed").select_option(str(speed))
         page.wait_for_function("window.lastWorld?.speed==="+str(speed))
         page.wait_for_timeout(2000)
-        start=page.evaluate("({now:performance.now(),tick:lastWorld.tick,units:lastWorld.entities.filter(x=>x.side>=0 && ['worker','scout','guard','runner','medic','heavy','shooter'].includes(x.kind)).length})")
+        start=page.evaluate("({now:performance.now(),tick:lastWorld.tick,units:lastWorld.entities.filter(x=>x.side>=0 && ['worker','scout','guard','runner','medic','heavy','shooter','warden','specter'].includes(x.kind)).length})")
         page.wait_for_timeout(15000)
-        end=page.evaluate("({now:performance.now(),tick:lastWorld.tick,units:lastWorld.entities.filter(x=>x.side>=0 && ['worker','scout','guard','runner','medic','heavy','shooter'].includes(x.kind)).length})")
+        end=page.evaluate("({now:performance.now(),tick:lastWorld.tick,units:lastWorld.entities.filter(x=>x.side>=0 && ['worker','scout','guard','runner','medic','heavy','shooter','warden','specter'].includes(x.kind)).length})")
         data=page.evaluate("([a,b])=>fpsTrace.filter(([t])=>a<=t&&t<=b)",[start["now"],end["now"]])
         snapshots=page.evaluate("([a,b])=>snapshotRx.filter(([t])=>a<=t&&t<=b)",[start["now"],end["now"]])
         secs=(end["now"]-start["now"])/1000

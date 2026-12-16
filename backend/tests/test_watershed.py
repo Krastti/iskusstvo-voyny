@@ -17,7 +17,7 @@ from app.storage import Store
 def test_watershed_crossings_seams_and_opening_costs(seed, layout):
     b = frontier(seed, layout)
     geo = grid(b.size)
-    assert b.version >= 2 and b.lakes and b.crossings and b.river
+    assert b.version >= 2 and (b.lakes or b.river)
     assert not (set(b.river) & set(b.lakes))
     assert set(b.bridges) <= set(b.river)
     assert (set(b.river) - set(b.bridges)) | set(b.lakes) <= b.walls
@@ -31,22 +31,27 @@ def test_watershed_crossings_seams_and_opening_costs(seed, layout):
     assert set(map(geo.mirror, b.walls)) != b.walls
     assert {geo.mirror(p) for p in sources} != sources.keys()
     assert {geo.mirror(p) for p in b.homes} != set(b.homes)
-    # River is a single component from one edge to its opposite; remove
-    # crossings and there must be no alternative path across the water.
-    river = set(b.river)
-    visit, seen = [b.river[0]], {b.river[0]}
-    for p in visit:
-        for q in geo.adj[p]:
-            if q in river and q not in seen:
-                visit.append(q)
-                seen.add(q)
-    assert seen == river
-    axis = {p % b.size if b.transposed else p // b.size for p in river}
-    assert axis == set(range(b.size))
-    left, right = b.homes[:2]
-    path = geo.route(left, right, blocked, adjacent=True)
-    assert path and set(path).intersection(b.bridges)
-    assert geo.route(left, right, blocked | set(b.bridges), adjacent=True) is None
+    if b.geography == "lakes":
+        assert b.lakes and not (b.river or b.bridges or b.crossings)
+        assert geo.route(*b.homes[:2], blocked, adjacent=True)
+    else:
+        assert b.river and b.bridges and b.crossings
+        # River is a single component from one edge to its opposite; remove
+        # crossings and there must be no alternative path across the water.
+        river = set(b.river)
+        visit, seen = [b.river[0]], {b.river[0]}
+        for p in visit:
+            for q in geo.adj[p]:
+                if q in river and q not in seen:
+                    visit.append(q)
+                    seen.add(q)
+        assert seen == river
+        axis = {p % b.size if b.transposed else p // b.size for p in river}
+        assert axis == set(range(b.size))
+        left, right = b.homes[:2]
+        path = geo.route(left, right, blocked, adjacent=True)
+        assert path and set(path).intersection(b.bridges)
+        assert geo.route(left, right, blocked | set(b.bridges), adjacent=True) is None
     costs = [opening(geo, h, blocked, sources) for h in b.homes]
     for k in DEPOSITS:
         distances = [c[k] for c in costs]

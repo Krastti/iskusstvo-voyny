@@ -15,27 +15,83 @@ export const research = (resource: string): "gemcraft" | "goldcraft" | null => r
 export const shipping = (rules: Rules) => rules.shipping ?? { seats: 8, pickup: 7 };
 const hint = (why: string) => why ? `<small class="reason">${why}</small>` : "";
 
-export function inPlaza(s: State, [x, y]: Point, rules: Rules) {
-  if (!s.post) return false;
-  const [a, b] = coord(s, s.post.pos);
-  return (a - x) ** 2 + (b - y) ** 2 <= rules.market.radius ** 2;
+export const allPosts = (s: State) => s.posts ?? (s.post ? [s.post] : []);
+export const landmarks = (s: State) => s.laboratory ? [...allPosts(s), s.laboratory] : allPosts(s);
+
+export function plazaAt(s: State, [x, y]: Point, rules: Rules) {
+  return landmarks(s).find(site => {
+    const [a, b] = coord(s, site.pos);
+    return (a - x) ** 2 + (b - y) ** 2 <= rules.market.radius ** 2;
+  });
+}
+export const inPlaza = (s: State, point: Point, rules: Rules) => !!plazaAt(s, point, rules);
+
+function laboratoryPanel(s: State, rules: Rules, playing: boolean) {
+  const lab = s.laboratory!, team = playing ? s.teams[0] : null;
+  const prices = products(s, rules), job = team?.labJob;
+  const ready = s.entities.some(e => e.side === 0 && e.kind === "hq" && e.progress >= 1);
+  const remaining = job ? eta(s, job.end) : 0;
+  const delivery = lab.contested ? "Спорная зона" : !lab.staffed ? "Верните отряд"
+    : job?.product !== "synthesis" && !lab.room ? "Освободите центр" : "Готово";
+  const banner = job ? `<span class="lab-queue">${prices[job.product].label} · ${remaining ? remaining + " с" : delivery}
+    <button data-lab="cancel" title="Вернуть материалы и освободить места">Отменить</button></span>` : "";
+  const access = !team ? "Только наблюдение" : s.tick < s.truceUntil ? "Откроется в 2:00"
+    : !lab.ours ? "Займите лабораторию" : lab.contested ? "В зоне соперник"
+    : !lab.staffed ? "Нужен свой или союзный отряд" : !ready ? "Нужен готовый штаб"
+    : job ? "Заказ в работе" : !team.upgrades.includes("gemcraft") ? "Нужна обработка кристаллов"
+    : !team.upgrades.includes("goldcraft") ? "Нужна обработка золота" : "";
+  const actions = (["warden", "specter", "synthesis"] as const).map(k => {
+    const tech = k === "synthesis", p = prices[tech ? "archive" : k];
+    const why = tech && team?.upgrades.includes(k) ? "Изучено"
+      : tech && team && s.entities.some(e => e.side === 0 && e.queue.some(q => q.product === k))
+      ? "Исследуется на базе"
+      : access || !team ? access
+      : tech && !team.upgrades.includes("nova") ? "Нужно: " + prices.nova.label
+      : !tech && !lab.room ? "Освободите центр"
+      : team.pop + p.pop > team.cap ? "Нет мест в армии"
+      : team.ore < p.ore ? "Не хватает железа"
+      : team.crystal < p.crystal ? "Не хватает кристаллов"
+      : team.gold < p.gold ? "Не хватает золота" : "";
+    const price = (["ore","crystal","gold"] as const).filter(m => p[m])
+      .map(m => `<span class="${m}">${icon(m,14)} ${p[m]}</span>`).join(" ");
+    return `<button data-lab="${k}" title="${p.description}" ${disabled(why)}>
+      <b>${icon(k)} ${tech ? "Изучить: " : ""}${p.label}</b>
+      <small>${price} · ${p.seconds} с</small>
+      ${tech ? "" : `<small>${k === "warden" ? "Защита" : "Скорость и обзор"} · мест: ${p.pop}</small>
+        <small>Содержание: ${rules.campaign.upkeep[k]} зол. / ${rules.campaign.period} с</small>`}
+      ${hint(why)}</button>`;
+  }).join("");
+  return `<div class="deals laboratory"><span>Заброшенная лаборатория · захват ${rules.market.capture} с</span>
+      ${banner}${actions}
+      <span>После исследования «${prices.nova.label}» Реактор может обойтись без захвата: в своём центре за ${prices.synthesis.crystal} крист. · ${prices.synthesis.seconds} с.</span></div>`;
 }
 
-export function postPanel(s: State, rules: Rules, opened: boolean, playing: boolean) {
-  const market = s.post;
+export function postPanel(s: State, rules: Rules, opened: boolean, playing: boolean, selected?: number) {
+  const posts = allPosts(s), market = landmarks(s).find(p => p.pos === selected) ?? posts[0];
   if (!market) return "";
+  const lab = market === s.laboratory;
   const team = s.teams[0];
   const alliance = (id: number) => (teamMode(s.options.layout) ? "Союз " : "Сторона ") + (id + 1);
-  const owner = market.ours ? "Наш" : !market.visible ? "В тумане"
-    : market.owner == null ? "Нейтральный" : alliance(market.owner);
+  const owner = market.ours ? "Наш контроль" : !market.visible ? "В тумане"
+    : market.owner == null ? "Без контроля" : alliance(market.owner);
   const seconds = rules.market.capture, spent = (market.held ?? 0) / s.hz;
   const wait = eta(s, market.ready ?? 0);
   const progress = market.claim == null ? "" : `<span>${alliance(market.claim)} · захват ${Math.floor(spent)} / ${seconds} с</span>
       <progress max="${seconds}" value="${spent.toFixed(1)}"></progress>`;
-  const summary = `<button data-ui="post" aria-expanded="${opened}" title="Показать пост и условия торговли">
-    ${icon("post",16)} Торговый пост · ${owner} ${opened ? "▴" : "▾"}</button>
+  const name = lab ? "Лаборатория" : "Торговый пост" + (posts.length > 1 ? " " + (posts.indexOf(market) + 1) : "");
+  const tabs = landmarks(s).map((p, i) => {
+    const isLab = p === s.laboratory, title = isLab ? "Лаборатория" : "Пост " + (i + 1);
+    const status = p.ours ? "наш контроль" : !p.visible ? "в тумане" : p.owner == null ? "без контроля" : alliance(p.owner);
+    return `<button data-site="${p.pos}" aria-pressed="${p === market}"
+      title="${title} · ${status} · ${coord(s,p.pos).join(", ")}">${title}${p.ours ? " ✓" : ""}</button>`;
+  }).join("");
+  const summary = `<button data-ui="post" aria-expanded="${opened}" title="Нейтральные объекты и условия захвата">
+    ${icon(lab ? "lab" : "post",16)} ${name} · ${owner} ${opened ? "▴" : "▾"}</button>
+    ${!opened && s.laboratory && !lab ? `<button data-site="${s.laboratory.pos}">${icon("lab",16)} Лаборатория</button>` : ""}
+    ${opened && (lab || posts.length > 1) ? `<div class="site-tabs">${tabs}</div>` : ""}
     ${market.contested ? '<b class="contest"> Спорная зона</b>' : ""}${progress}`;
   if (!opened) return summary;
+  if (lab) return summary + laboratoryPanel(s, rules, playing);
   const offers = (Object.entries(rules.market.offers) as ["ore" | "gold" | "crystal", [number, number]][]).map(([k, [cost, receive]]) => {
     if (!modern(s) && k === "crystal") return "";
     const tech = research(k);
@@ -168,9 +224,9 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
       : marked && !t.marks.length ? "Нужна активная подсветка дружественного дрона" : "";
     return `<button data-ability="activate" ${disabled(why)}><b>${icon(e.charge)} ${rules.products[e.charge].label} · Указать область</b>
       <small>${marked ? "Только в подсветке дрона · " : ""}Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>` +
-      (t.campaign && e.charge === "sun" ? `<button data-cancel="">Отменить заряд · +${t.sunPrice.pop} места<small>Без возврата ресурсов</small></button>` : "");
+      (t.campaign && (e.charge === "sun" || e.charge === "fusion") ? `<button data-cancel="">Отменить заряд · +${t.sunPrice.pop} места<small>Без возврата ресурсов</small></button>` : "");
   }
-  if (e.kind === "silo" && t.campaign) return `<small class="rule-note">Дальность: ${t.radius} кл. · Применений: ${t.sunUses}. Один ядерный заряд на сторону.</small>`;
+  if (e.kind === "silo" && t.campaign) return `<small class="rule-note">Дальность: ${t.radius} кл. · Применений: ${t.sunUses}. Общий резерв: один поздний заряд на сторону.</small>`;
   if (e.kind === "silo") return `<small>Дальность: ${t.radius} кл. · Улучшения в исследовательском центре</small>`;
   if (e.kind === "well") return `<p>${icon("oil")} ${rules.products.well.description}</p>`;
   if (e.kind === "tower") {

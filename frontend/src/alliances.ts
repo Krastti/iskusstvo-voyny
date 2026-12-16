@@ -110,12 +110,20 @@ function overview(ctx:Context,s:State,scene:Battlefield,ground:HTMLCanvasElement
   ctx.strokeStyle="#f1fbff91"; ctx.setLineDash([5,4]); ctx.beginPath();
   scene.corners().forEach(([x,y],i) => i ? ctx.lineTo(x*scale,y*scale) : ctx.moveTo(x*scale,y*scale));
   ctx.closePath(); ctx.stroke(); ctx.restore();
-  if (s.post) {
+  for (const post of s.posts ?? (s.post ? [s.post] : [])) {
     // The trade post itself is a public landmark; its owner is not.
-    const [x,y]=loc(s.post.pos);
+    const [x,y]=loc(post.pos);
     ctx.save(); ctx.translate(x,y); ctx.rotate(Math.PI/4); ctx.fillStyle="#152632";
-    ctx.strokeStyle=s.post.visible && s.post.owner!=null ? sideColors[s.post.owner] : "#ffe590";
+    ctx.strokeStyle=post.visible && post.owner!=null ? sideColors[post.owner] : "#ffe590";
     ctx.lineWidth=2; ctx.fillRect(-5,-5,10,10); ctx.strokeRect(-5,-5,10,10); ctx.restore();
+  }
+  const lab=s.laboratory;
+  if (lab) {
+    const [x,y]=loc(lab.pos);
+    ctx.save(); ctx.translate(x,y);
+    ctx.fillStyle="#332955"; ctx.strokeStyle=lab.visible && lab.owner!=null ? sideColors[lab.owner] : "#c5a5ff";
+    ctx.lineWidth=2; ctx.fillRect(-7,-7,14,14); ctx.strokeRect(-7,-7,14,14);
+    ctx.fillStyle="#f1e7ff"; ctx.fillRect(-1,-5,2,10); ctx.fillRect(-5,-1,10,2); ctx.restore();
   }
   riverMarker(ctx,s,scale,8);
   for(const b of bases) {
@@ -147,7 +155,7 @@ function overview(ctx:Context,s:State,scene:Battlefield,ground:HTMLCanvasElement
     const name = i===0 && s.options.mode==="play" ? "Вы" : s.lan?.players[seatOf(s,i)] ?? generals[profileFor(s.options,i)].name;
     ctx.fillText((allied?"К"+(team+1)+"  ·  ":"")+(seatOf(s,i)+1)+"  "+name+(s.eliminated.includes(i)?"  ×":""),x+34,line,sidebar-55);
   });
-  const help = ["◇  Торговый пост   ·   ▪  Жилы", "Пунктир у штаба: замечен ранее", "Границы — оценка по штабам", "Тёмные клетки — вне обзора"];
+  const help = ["◇  Торговый пост   ·   ▪  Жилы", ...(lab ? ["✚  Заброшенная лаборатория"] : []), "Пунктир у штаба: замечен ранее", "Границы — оценка по штабам", "Тёмные клетки — вне обзора"];
   ctx.font="11.5px system-ui";ctx.fillStyle="#99b7b9";
   const start = y + row*s.teams.length+30;
   help.forEach((label,i)=>{if(start+i*17<h-4)ctx.fillText(label,x,start+i*17,sidebar-28);});
