@@ -1,5 +1,8 @@
 // Read-only board animation. No gameplay ever depends on a frame rate or pixel.
-import type { Charge, Point, State, Trip } from "./types";
+import type { Charge, Point, State, Team, Trip } from "./types";
+
+export const surveys = (team?: Team | null): Trip[] =>
+  team?.drones ?? (team?.drone ? [team.drone] : []);
 
 export type AirKind = "drone" | "transport" | Charge;
 export interface AirFrame {
@@ -23,8 +26,8 @@ export function airframes(s: State, tick = s.tick): AirFrame[] {
     Math.floor(from / s.size) * (1-f) + Math.floor(to / s.size) * f,
   ];
   for (const [side, team] of (s.teams ?? []).entries()) {
-    if (team?.drone) {
-      const t = team.drone, f = phase(t), mid = Math.min(f, 1-f);
+    for (const t of surveys(team)) {
+      const f = phase(t), mid = Math.min(f, 1-f);
       frames.push({kind:"drone", side, phase:f,
         pos:between(t.origin, t.pos, ease((mid - .025) / .16)),
         height:.74 + 1.65 * ease(mid/.10) + .08 * Math.sin(42*f)});

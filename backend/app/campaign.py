@@ -60,10 +60,9 @@ def flash(game, kind, pos, side, origin=None):
 def highlighted(game, side, dest):
     if not game.eyes[side] & bit(dest):
         return False
-    return any(game.alliances[side] == game.alliances[i] and team.drone
-               and game.tick < team.drone["end"]
-               and game.geo.disk(team.drone["pos"], AIR["reveal"]) & bit(dest)
-               for i, team in enumerate(game.teams))
+    return any(game.alliances[side] == game.alliances[i] and game.tick < d["end"]
+               and game.geo.disk(d["pos"], AIR["reveal"]) & bit(dest)
+               for i, team in enumerate(game.teams) for d in team.drones)
 
 
 def resolve_support(game, changes):

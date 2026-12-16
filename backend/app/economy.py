@@ -7,7 +7,7 @@ from .balance import (
     HARVEST_SECONDS,
     MATERIALS,
     MINE_PERIOD,
-    MINE_YIELD,
+    WORKS,
     PACK,
     PRODUCTS,
     REPAIR_COST,
@@ -144,7 +144,7 @@ def service(game, worker):
         if target.offline <= game.tick:
             worker.work += 1
             if worker.work >= MINE_PERIOD * game.hz:
-                credit(game, worker.side, "ore", MINE_YIELD)
+                credit(game, worker.side, *WORKS[target.kind])
                 worker.work = 0
                 if worker.pending:
                     worker.finish()

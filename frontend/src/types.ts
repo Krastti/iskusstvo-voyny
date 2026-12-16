@@ -2,8 +2,8 @@
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter" | "warden" | "specter";
-export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform" | "mine";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination" | "mining" | "district1" | "district2" | "synthesis";
+export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform" | "mine" | "goldmine" | "crystalmine" | "sawmill";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination" | "mining" | "goldshafts" | "gemshafts" | "sawing" | "district1" | "district2" | "synthesis";
 export type Charge = "basic" | "pulse" | "sun" | "fusion";
 export type Product = Unit | Building | Upgrade | Charge | "ship" | "archive";
 export type Kind = Unit | Building | Resource;
@@ -91,7 +91,7 @@ export interface Rules {
   };
   products: Record<Product, Price>;
   industryProducts?: Record<Product, Price>;
-  mine: {period:number; yieldPerWorker:number};
+  mine: {period:number; yieldPerWorker:number; outputs:Partial<Record<Kind, [Resource, number]>>};
   modernProducts?: Record<Product, Price>;
   yardRequired?: Product[];
   shipping?: {pickup: number; seats: number};
@@ -155,6 +155,7 @@ export interface Team {
   reserved?: number;
   ship?: {port?: number; returning?: boolean; origin: number; dest: number; start: number; end: number; path: number[]; passengers: {id:number; kind:Unit}[]} | null;
   drone: Trip | null;
+  drones?: Trip[];
   flight: (Trip & { returning: boolean; turn?: number; passengers: {id:number; kind:Unit}[] }) | null;
   airReady: { drone: number; transport: number };
   name: string;

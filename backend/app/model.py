@@ -186,7 +186,7 @@ class Entity:
         if self.offline > tick:
             data["offline"] = self.offline
         if private and self.side >= 0:
-            if self.kind == "platform":
+            if self.kind in ("platform", "station"):
                 data["available"] = self.ready
             if self.kind == "port":
                 data["shipReady"] = self.ship_ready
@@ -238,7 +238,7 @@ class Team:
     unpaid: bool = False
     known_hqs: dict[str, int] = field(default_factory=dict)
     ship: dict | None = None
-    drone: dict | None = None
+    drones: list[dict] = field(default_factory=list)
     flight: dict | None = None
     air_ready: dict = field(default_factory=lambda: dict(drone=0, transport=0))
     explored: int = 0
@@ -248,6 +248,15 @@ class Team:
     goal: str = ""
     reason: str = ""
     memory: dict = field(default_factory=dict)
+
+    @property
+    def drone(self):
+        """Compatibility view of the first active survey for single-flight clients."""
+        return self.drones[0] if self.drones else None
+
+    @drone.setter
+    def drone(self, trip):
+        self.drones = [trip] if trip else []
 
     @property
     def prices(self):
@@ -315,10 +324,12 @@ class Team:
             oil=self.oil,
             income=income,
             drone=self.drone.copy() if self.drone else None,
+            drones=[d.copy() for d in self.drones],
             flight=(dict(self.flight, passengers=[dict(id=u["id"], kind=u["kind"])
                                                  for u in self.flight["passengers"]])
                     if self.flight else None),
-            airReady=self.air_ready.copy(),
+            airReady=dict(self.air_ready, drone=min((u.ready for u in own if u.kind == "station"
+                                                      and not u.remaining and u.offline <= tick), default=0)),
             modern=self.modern,
             ship=(dict(self.ship, passengers=[dict(id=u["id"], kind=u["kind"])
                                              for u in self.ship["passengers"]])
@@ -437,10 +448,10 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             teams[s]["buildRadius"] = team.build_radius(game.board.size)
             teams[s]["canSelfStudy"] = self_study(game, s)
             teams[s]["marks"] = [
-                dict(pos=ally.drone["pos"], end=ally.drone["end"], radius=AIR["reveal"])
+                dict(pos=d["pos"], end=d["end"], radius=AIR["reveal"])
                 for i, ally in enumerate(game.teams)
-                if team.campaign and game.alliances[s] == game.alliances[i] and ally.drone
-                and ally.drone["end"] > game.tick
+                if team.campaign and game.alliances[s] == game.alliances[i]
+                for d in ally.drones if d["end"] > game.tick
             ]
     entities = []
     # Static deposits are often thousands of cells. Players and planners only

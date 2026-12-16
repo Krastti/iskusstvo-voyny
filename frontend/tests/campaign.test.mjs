@@ -33,13 +33,13 @@ test("An allied banner is not a building permit; HQs can be placed outside the c
   assert.ok(!insideZone(s,"factory",[1,9]));
   assert.ok(insideZone(s,"hq",[1,9]));
   s.entities[0].offline=41;
-  assert.ok(!insideZone(s,"depot",[1,2]));
+  assert.ok(!insideZone(s,"yard",[1,2]));
   s.tick=41;
-  assert.ok(insideZone(s,"depot",[1,2]));
+  assert.ok(insideZone(s,"yard",[1,2]));
   s.entities[0].progress=.9;
-  assert.ok(!insideZone(s,"depot",[1,2]));
+  assert.ok(!insideZone(s,"yard",[1,2]));
   s.teams[0].campaign=false;
-  assert.ok(insideZone(s,"depot",[1,2]));
+  assert.ok(insideZone(s,"yard",[1,2]));
 });
 
 test("No borders derived from hidden HQs or old spawn coordinates", () => {

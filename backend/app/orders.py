@@ -7,7 +7,7 @@ from .balance import (
     HIRE_SECONDS,
     LEGACY_HIRE,
     MINING,
-    YARD_REQUIRED,
+    YARD_REQUIRED, WORKS,
     CIVIL_BUILDINGS,
     board_radius,
     OFFERS,
@@ -326,14 +326,17 @@ def execute(game, side: int, cmd: Command):
                 "Оставьте торговую площадь и лабораторию свободными")
         require(dest not in game.board.bridges, "Нельзя строить на переправе")
         require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
-        if team.campaign and product != "hq":
+        if product == "sawmill":
+            require(any(game.geo.square_distance(dest, p) <= 2 for p in game.board.forest),
+                    "Лесопилке нужна соседняя клетка густого леса")
+        if team.campaign and product not in ("hq", "depot"):
             radius = team.build_radius(game.board.size)
             bases = [u for u in own if u.kind == "hq" and not u.remaining and u.offline <= game.tick]
             require(any(game.geo.square_distance(u.pos, dest) <= radius ** 2 for u in bases),
                     f"Вне зоны стройки: нужен свой действующий штаб в пределах {radius} кл.")
-            if product == "mine":
-                require(sum(u.kind == "mine" for u in own) < len(bases),
-                        "На каждый действующий штаб можно построить одну железную шахту")
+            if product in WORKS:
+                require(sum(u.kind == product for u in own) < len(bases),
+                        "На каждый действующий штаб можно построить одно здание этого типа")
         require(
             dest not in game.blocks and all(u.pos != dest for u in game.actors.values()),
             "Клетка занята",
@@ -341,7 +344,7 @@ def execute(game, side: int, cmd: Command):
         blocks = game.known_blocks(side)
         if team.industry:
             for building in own:
-                if building.kind in ("hq", "factory", "mine") and building.pos in game.geo.adj[dest]:
+                if building.kind in ("hq", "factory", *WORKS) and building.pos in game.geo.adj[dest]:
                     require(any(p != dest and p not in blocks for p in game.geo.adj[building.pos]),
                             "Стройка перекроет последний выход из здания")
         require(game.geo.preserves_access(dest, blocks), "Стройка перекроет проход")
@@ -388,13 +391,14 @@ def execute(game, side: int, cmd: Command):
                 unlocked(team, target.kind)
                 require(target.hp > 0, "Источник истощён")
                 job = "gather"
-            elif target.kind == "mine" and not target.remaining and target.hp == target.max_hp:
-                require(team.industry and target.side == side, "Выберите свою железную шахту")
-                require(target.offline <= game.tick, "Шахта временно отключена")
-                require(len(group) == 1, "Для шахты выберите одного рабочего")
+            elif target.kind in WORKS and not target.remaining and target.hp == target.max_hp:
+                require(team.industry and target.side == side, "Выберите своё производство")
+                unlocked(team, WORKS[target.kind][0])
+                require(target.offline <= game.tick, "Производство временно отключено")
+                require(len(group) == 1, "Выберите одного рабочего")
                 require(not cmd.append or not obj.order, "Назначьте рабочего без очереди приказов")
                 require(not any(u.order.get("action") == "mine" and u.order["target"] == target.id for u in own),
-                        "В шахту уже назначен рабочий")
+                        "Сюда уже назначен рабочий")
                 job = "mine"
             elif target.kind in ("hq", "depot") and not target.remaining and all(u.cargo for u in group):
                 job = "deliver"

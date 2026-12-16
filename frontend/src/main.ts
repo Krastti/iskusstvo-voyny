@@ -7,7 +7,7 @@ import { audio } from "./audio";
 import { icon } from "./icons";
 import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, teamMode, updateRecruit } from "./match-ui";
 import { alerts, coord, eligible, facility, inPlaza, landmarks, landing, modern, plazaAt, postPanel, products, research, shipping } from "./frontier";
-import { activeBases, insideZone, litCell, requiresMark } from "./board";
+import { activeBases, byForest, insideZone, litCell, needsDistrict, requiresMark, works } from "./board";
 import { drawStandards, mapPoint } from "./alliances";
 import { Battlefield } from "./scene";
 import { landscapes, riverHUD, riverMarker } from "./world-events";
@@ -60,8 +60,8 @@ const clock = (s: number) =>
 const basic: Building[] = ["hq", "depot", "house", "factory", "lab"];
 const advanced: Building[] = ["academy", "well", "station", "airfield", "silo"];
 const modernBasic: Building[] = ["hq", "depot", "factory", "yard", "tower"];
-const modernAdvanced: Building[] = ["mine", ...advanced, "lab", "barracks", "port", "platform"];
-const needsYard = new Set<Product>(["academy", "lab", "station", "airfield", "silo", "well", "barracks", "mine"]);
+const modernAdvanced: Building[] = [...works, ...advanced, "lab", "barracks", "port", "platform"];
+const needsYard = new Set<Product>(["academy", "lab", "station", "airfield", "silo", "well", "barracks", ...works]);
 const builds = [...new Set([...basic, ...advanced, ...modernBasic, ...modernAdvanced])];
 const passengers = new Set<number>();
 let development = false, postOpen = false;
@@ -74,10 +74,10 @@ const queues: Record<string, Product[]> = {
   lab: ["armor", "power", "tools"],
   academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2", "coordination", "synthesis"],
   silo: ["basic", "pulse", "sun", "fusion"],
-  yard: ["gemcraft", "goldcraft", "mining", "charter", "district1", "district2"],
+  yard: ["gemcraft", "goldcraft", "mining", "goldshafts", "gemshafts", "sawing", "charter", "district1", "district2"],
   port: ["ship"],
 };
-const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft", "charter", "coordination", "mining", "district1", "district2", "synthesis"]);
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft", "charter", "coordination", "mining", "goldshafts", "gemshafts", "sawing", "district1", "district2", "synthesis"]);
 const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
 const materials: Resource[] = ["ore", "crystal", "wood", "gold", "oil"];
 const available = (s: State) => materials.slice(0, s.generator >= 3 ? 5 : s.generator >= 2 ? 4 : 2);
@@ -432,7 +432,7 @@ function productButton(k: Product, e: Entity) {
   if (k === "fusion" && !state?.laboratory && !owner?.canSelfStudy) return "";
   const p = k === "sun" && owner?.campaign ? owner.sunPrice
     : k === "fusion" && owner?.campaign ? owner.fusionPrice : products(state,rules)[k];
-  if (!owner?.industry && ["mine", "mining", "district1", "district2"].includes(k)) return "";
+  if (!owner?.industry && [...works, "mining", "goldshafts", "gemshafts", "sawing", "district1", "district2"].includes(k)) return "";
   if (!owner?.campaign && ["platform", "charter", "coordination"].includes(k)) return "";
   if (!p || !state || (state.generator < 2 && (p.gold || p.wood))) return "";
   const b = builds.includes(k as Building), u = isUpgrade(k), t = state.teams[0];
@@ -454,8 +454,8 @@ function productButton(k: Product, e: Entity) {
     : k === "fusion" && !t.upgrades.includes("synthesis")
       ? t.canSelfStudy ? "Изучите в центре или захваченной лаборатории" : "Изучите в захваченной лаборатории"
     : need && !t.upgrades.includes(need) ? "Нужно: " + label(need)
-    : k === "mine" && state.entities.filter(i => i.side === 0 && i.kind === "mine").length >= activeBases(state).length
-      ? "Одна шахта на действующий штаб"
+    : works.some(kind => kind === k) && state.entities.filter(i => i.side === 0 && i.kind === k).length >= activeBases(state).length
+      ? "Одно здание этого типа на действующий штаб"
     : k === "coordination" && state.tick < rules.campaign.support.unlock*state.hz ? "Доступно с " + clock(rules.campaign.support.unlock)
     : (k === "sun" || k === "fusion") && t.sunReserved ? "Места уже заняты зарядом"
     : charge && e.queue.length ? "Идёт подготовка"
@@ -544,7 +544,7 @@ function render() {
     s.result
       ? 'Матч окончен. <button data-ui="result">Показать итог</button>'
       : order === "build" && build
-        ? `${label(build)} · ${s.teams[0]?.campaign ? build === "hq" ? "Новая база вне зоны разрешена" : "Зелёная граница: " + s.teams[0].buildRadius + " кл. от штаба" : "ЛКМ подтвердить"} · Esc отменить`
+        ? `${label(build)} · ${s.teams[0]?.campaign ? !needsDistrict(build) ? "Можно строить вне зоны штаба" : build === "sawmill" ? "В зоне штаба, вплотную к густому лесу" : "Зелёная граница: " + s.teams[0].buildRadius + " кл. от штаба" : "ЛКМ подтвердить"} · Esc отменить`
         : order === "support" || (order === "activate" && requiresMark(s.teams[0], owned()[0])) ? "Выберите клетку в бирюзовой подсветке дрона · Esc отменить"
         : order === "drone" ? "Обзор: ЛКМ или ПКМ по карте · Esc отменить"
         : order === "activate" ? `ЛКМ или ПКМ по видимой области · Дальность ${s.teams[0]?.radius} кл. · Esc отменить`
@@ -593,7 +593,7 @@ function render() {
   );
   const a = s.entities.filter((e) => selected.includes(e.id)),
     e = a[0];
-  const status = e?.kind === "mine" && e.side === 0 && e.progress === 1
+  const status = e && works.some(kind => kind === e.kind) && e.side === 0 && e.progress === 1
     ? s.entities.some(u => u.mineId === e.id) ? "Рабочий назначен" : "Нет рабочего"
     : e?.order ?? "";
   html(
@@ -664,6 +664,7 @@ function canBuild(p: Point) {
   const goal = cell(p);
   if (
     state.fog[goal] !== "2" || !insideZone(state, build, p) ||
+    (build === "sawmill" && !byForest(state,p)) ||
     (build === "port" && !adjacent(goal).some(q => state!.sea?.includes(q))) ||
     inPlaza(state, p, rules) || state.walls.includes(goal) || state.bridges.includes(goal) ||
     state.entities.some((e) => cell(e.pos) === goal)
@@ -688,7 +689,7 @@ function canBuild(p: Point) {
   }
   if (state.teams[0]?.industry) {
     const neighbours = adjacent(goal), {blocked} = accessCache;
-    if (state.entities.some(e => e.side === 0 && ["hq","factory","mine"].includes(e.kind)
+    if (state.entities.some(e => e.side === 0 && ["hq","factory",...works].includes(e.kind)
         && neighbours.includes(cell(e.pos)) && adjacent(cell(e.pos)).every(q => q === goal || blocked.has(q))))
       return false;
   }
@@ -832,6 +833,7 @@ function bindField() {
           const terrain = describeCell(hit.pos);
           say(!insideZone(state,build,hit.pos) ? "Вне зоны стройки. Подведите рабочего ближе к действующему штабу."
             : state.fog[cell(hit.pos)]!=="2" ? "Сначала разведайте место стройки."
+            : build === "sawmill" && !byForest(state, hit.pos) ? "Выберите клетку вплотную к густому лесу."
             : terrain ? terrain + ": здесь нельзя строить."
             : hit.id ? "Клетка занята. Выберите свободное место."
             : "Рабочий не может подойти к этой клетке.");
@@ -1113,7 +1115,7 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     }
   }
   if (s.teams[0]?.campaign) {
-    const circles = order === "build" && build !== "hq"
+    const circles = order === "build" && needsDistrict(build)
       ? activeBases(s).map(e => ({pos:cell(e.pos),radius:s.teams[0]!.buildRadius}))
       : requiresMark(s.teams[0], owned()[0]) ? s.teams[0].marks : [];
     c.strokeStyle = order === "build" ? "#b3ff7e" : "#6afff8";
@@ -1329,7 +1331,7 @@ document.addEventListener("click", (e) => {
     if (builds.includes(k as Building)) {
       order = "build";
       build = k as Building;
-      scene?.construction(k !== "hq");
+      scene?.construction(needsDistrict(build));
       render();
     } else if (own[0])
       issue(k in rules.charges ? "prepare" : isUpgrade(k) ? "research" : "train", [own[0].id], {

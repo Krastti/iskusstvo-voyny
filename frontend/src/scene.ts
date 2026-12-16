@@ -2,7 +2,7 @@ import * as T from "three";
 import { airframes } from "./flights";
 import { shipPose } from "./ships";
 import { actions } from "./action-art";
-import { activeBases, attackPose, clockTick, requiresMark } from "./board";
+import { activeBases, attackPose, clockTick, requiresMark, works } from "./board";
 import { canopy, meadow, Wildlife, type Paint } from "./nature";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
@@ -10,6 +10,12 @@ import type { Building, Entity, Kind, Point, Resource, State } from "./types";
 
 type Part = [x:number, y:number, z:number, w:number, h:number, d:number, paint?:number, shape?:number, yaw?:number];
 // Paints: 0 faction, 1 pale, 2 armour, 3 warm ore, 4 lavender crystal.
+const shaft = (paint:number):Part[] => [[0,.06,0,.98,.12,.98,2],[0,.28,-.19,.88,.36,.52,2],
+    [0,.48,-.22,.64,.19,.40,2],[0,.64,-.25,.41,.13,.29,1],[0,.31,.05,.44,.38,.09,21],
+    ...[-.27,.27].map((x):Part=>[x,.34,.11,.11,.47,.12,9]),
+    [0,.58,.11,.79,.12,.18],[0,.58,.21,.10,.08,.04,22],
+    ...[-.125,.125].map((x):Part=>[x,.13,.29,.04,.05,.40,1]),
+    [0,.235,.35,.32,.14,.21],[0,.33,.35,.23,.08,.16,paint],[0,.78,-.25,.25,.16,.19,paint,0,.785]];
 const art: Record<Kind, Part[]> = {
   hq: [[0,.09,0,.91,.17,.91,2],[0,.32,0,.76,.36,.67],[0,.54,-.055,.61,.20,.55,1],[0,.70,-.09,.42,.14,.42],[0,.79,-.08,.24,.08,.23,1],
        [0,.068,.36,.41,.13,.24,1],[0,.14,.31,.36,.11,.21,2],[0,.28,.35,.27,.25,.04,2],[-.31,.42,.25,.10,.46,.13,2],[.31,.42,.25,.10,.46,.13,2],
@@ -32,13 +38,13 @@ const art: Record<Kind, Part[]> = {
     [-.4,.74,-.35,.26,.17,.29,22],[-.4,.86,-.35,.29,.07,.31,1]],
   silo: [[0,.09,0,.95,.18,.90,2],[0,.29,0,.81,.24,.78],[0,.5,0,.74,.18,.70,2],
     [0,.66,0,.54,.16,.51,1],[0,.78,0,.35,.09,.32,3],[0,.41,.38,.32,.23,.06,21]],
-  // Timbered entrance, pale rails and an ore cart, all in the static building batch.
-  mine: [[0,.06,0,.98,.12,.98,2],[0,.28,-.19,.88,.36,.52,2],
-    [0,.48,-.22,.64,.19,.40,2],[0,.64,-.25,.41,.13,.29,1],[0,.31,.05,.44,.38,.09,21],
-    ...[-.27,.27].map((x):Part=>[x,.34,.11,.11,.47,.12,9]),
-    [0,.58,.11,.79,.12,.18],[0,.58,.21,.10,.08,.04,22],
-    ...[-.125,.125].map((x):Part=>[x,.13,.29,.04,.05,.40,1]),
-    [0,.235,.35,.32,.14,.21],[0,.33,.35,.23,.08,.16,3]],
+  mine: shaft(3),
+  goldmine: shaft(11),
+  crystalmine: shaft(4),
+  sawmill: [[0,.09,0,.96,.18,.94,9],[0,.26,-.17,.71,.22,.52,10],
+    ...[-.3,.3].map((x):Part=>[x,.47,-.15,.09,.63,.1,9]),
+    [0,.82,-.17,.93,.12,.58],[0,.45,.05,.27,.25,.08,1,0,.785],
+    ...[.2,.36].map((z):Part=>[0,.25,z,.83,.14,.13,10]),[0,.38,.28,.8,.14,.13,9]],
   yard: [[0,.09,0,1.04,.18,1.04,9], [0,.16,.34,.92,.13,.25,10],
     ...[-.39,.39].map((x):Part=>[x,.6,-.32,.095,1.11,.095,2]),
     [0,1.11,-.32,.9,.13,.12],[.2,.9,-.32,.05,.33,.06,3],
@@ -117,7 +123,7 @@ const farNodes:Record<Resource,Part[]> = {
   crystal: [[0,.28,0,.62,.58,.62,4,0,.44]],
   wood: [[0,.36,0,.76,.64,.76,14],[0,.86,0,.44,.41,.44,16]],
 };
-const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port","platform","mine"]);
+const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port","platform",...works]);
 const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil";
 const cargoPaint = {ore:7,crystal:4,wood:18,gold:11,oil:22};
 const limit = (v:number,lo:number,hi:number) => lo>hi ? (lo+hi)/2 : Math.max(lo,Math.min(hi,v));

@@ -135,7 +135,7 @@ class CampaignPolicy:
                                 "дрон подсветил занятую клетку, использую артиллерию")
                 return
         station = active.get("station")
-        if (not station or self.team["drone"] or self.team["airReady"]["drone"] > self.tick
+        if (not station or station.get("available", 0) > self.tick
                 or self.funds[4] < rules.AIR["droneCost"]):
             return
         if seen:
