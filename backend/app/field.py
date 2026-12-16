@@ -5,6 +5,7 @@ from collections import defaultdict
 from .balance import BUILDINGS, PRODUCTS
 from .economy import service
 from .grid import bit
+from .model import tower_sight
 
 
 def magnitude(actor, target, teams):
@@ -57,6 +58,8 @@ def contacts(game):
                 continue
             mask = hurt[side] if support else hostile
             nearby = game.geo.disk(actor.pos, rules.reach) & game.eyes[side] & mask
+            if actor.kind == "tower":
+                nearby &= tower_sight(game, actor.pos)
             if not nearby:
                 continue
             if action == "focus" and not support:
@@ -66,6 +69,7 @@ def contacts(game):
             else:
                 candidates = [
                     u for u in (group if support else rivals) if u.id != actor.id and bit(u.pos) & nearby
+                    and (actor.kind != "tower" or u.unit)
                 ]
                 if not candidates:
                     continue
@@ -94,6 +98,8 @@ def resolve_contacts(game, changes):
         if target.kind == "hq" and change < 0 and game.tick >= game.alerts[target.side]:
             game.notice(target.side, "Тревога: штаб теряет прочность", target.pos)
             game.alerts[target.side] = game.tick + 15 * game.hz
+        if change < 0 and not target.unit:
+            target.damaged_at = game.tick
         target.hp = min(target.max_hp, target.hp + change)
     for identifier in list(changes):
         target = game.objects[identifier]

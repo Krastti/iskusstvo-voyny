@@ -1,4 +1,4 @@
-"""Frontier v4: a watershed, independently seeded starts and connected resource seams."""
+"""Frontier v5: a watershed, independently seeded starts and connected resource seams."""
 
 from functools import lru_cache
 from random import Random
@@ -9,7 +9,9 @@ from .grid import grid
 from .terrain import Terrain
 from .highlands import connected_ridges, connected_sand, ridges, starts
 
-GENERATOR = 4
+from .heartland import LARGE, balanced, heartland, island_starts, ocean
+
+GENERATOR = 5
 
 
 def flood(geo, home, blocked):
@@ -61,7 +63,7 @@ def validate(board: Terrain):
     if not all(approaches):
         return False
     reached = flood(geo, board.homes[0], blocked)
-    if len(reached) + len(blocked) != geo.count:
+    if len(reached) + len(blocked) + len(board.islands) != geo.count:
         return False
     if not board.lakes or not board.river or not board.crossings:
         return False
@@ -76,17 +78,20 @@ def validate(board: Terrain):
             return False
         if min(geo.dist(board.post, h) for h in board.homes) < 18:
             return False
+        if board.version >= 5 and any(geo.dist(h, p) < 19 for p, k in resources.items() if k == "oil"
+                                      for h in board.homes):
+            return False
         if not any(k == "oil" for k in resources.values()):
             return False
         if board.version >= 4:
             # Filling a pocket after adding groves can otherwise create a lone
             # cliff disconnected from every crest. Retry the full seed instead.
-            mountains = board.walls.difference(board.lakes, board.river)
+            mountains = board.walls.difference(board.lakes, board.river, board.sea)
             if not mountains or connected_ridges(geo, mountains) != mountains:
                 return False
             if not connected_sand(geo, board.biomes) or not board.passes or not set(board.passes) <= reached:
                 return False
-            if any(board.biomes[p] == "s" for p in (*board.river, *board.lakes)):
+            if any(board.biomes[p] == "s" for p in (*board.river, *board.lakes, *board.sea)):
                 return False
             if not all(any(resources.get(q) == kind for q in geo.adj[p])
                        for p, kind in resources.items() if kind in ("ore", "gold", "oil")):
@@ -101,14 +106,18 @@ def validate(board: Terrain):
             return False
         if max(distances) - min(distances) > (2 if kind == "exit" else 1):
             return False
-    return True
+    return board.version < 5 or balanced(board, reached)
 
 
-def watershed(geo, homes, rng):
+def watershed(geo, homes, rng, modern=False):
     n = geo.size
     # Row spans overlap even through bends. The river continues *under* bridges.
     count = 3 if len(homes) == 2 else 5
     gates = [((2 * i + 1) * n) // (2 * count) + rng.randint(-7, 7) for i in range(count)]
+    if modern:
+        gates[count//2] = n//2 + rng.randint(-2, 2)
+        if len(homes) == 8:
+            gates = gates[1:-1]
     river, bridges, banks, centers = set(), set(), set(), []
     x, offset = n // 2, 0
     width = rng.randint(2, 3)
@@ -119,6 +128,13 @@ def watershed(geo, homes, rng):
             width = rng.randint(2, 3)
         if all(abs(y - g) > 3 for g in gates):
             x += (x < n // 2 + offset) - (x > n // 2 + offset)
+        if modern:
+            distance = abs(y - gates[len(gates)//2])
+            span = max(0, distance - 12) + 2
+            x = max(n//2-span, min(n//2+span, x))
+            if distance <= 12:
+                x = n//2
+                width = 2
         strip = {geo.cell(i, y) for i in range(x - width, x + width + 1)}
         river.update(strip)
         if y in gates:
@@ -157,12 +173,16 @@ def watershed(geo, homes, rng):
 
 
 def candidate(seed, attempt, layout, version=GENERATOR):
-    n = (80 if layout == "duel" else 128) if version >= 4 else (128 if layout == "duel" else 256)
+    modern = version >= 5
+    n = 256 if layout in LARGE else (80 if layout == "duel" else 128)
+    if version < 4:
+        n = 128 if layout == "duel" else 256
     geo = grid(n)
-    salt = {"duel": 0, "ffa": 1, "teams": 2}[layout]
-    rng = Random((seed << 16) | (version << 8) | (salt << 6) | attempt)
+    salt = {"duel": 0, "ffa": 1, "teams": 2, "eight": 3, "pairs": 4}[layout]
+    rng = Random(f"{seed}:{version}:{salt}:{attempt}" if modern else
+                 (seed << 16) | (version << 8) | (salt << 6) | attempt)
     # Choose one start independently in each region. No copied quadrant or reflected features.
-    homes = starts(geo, rng) if version >= 4 else tuple(
+    homes = island_starts(geo, rng) if layout in LARGE else starts(geo, rng) if version >= 4 else tuple(
         geo.cell(
             rng.randint(18, 30) if n == 128 and i == 0 else
             rng.randint(97, 109) if n == 128 else
@@ -172,7 +192,18 @@ def candidate(seed, attempt, layout, version=GENERATOR):
         )
         for i in range(2 if n == 128 else 4)
     )
-    river, lakes, bridges, centers, banks = watershed(geo, homes, rng)
+    if modern and n == 80:
+        ys = [rng.randint(23, 28), rng.randint(51, 56)]
+        rng.shuffle(ys)
+        homes = (geo.cell(rng.randint(14, 16), ys[0]), geo.cell(rng.randint(63, 65), ys[1]))
+    river, lakes, bridges, centers, banks = watershed(geo, homes, rng, modern)
+    sea, islands = ocean(geo, rng, homes) if layout in LARGE else (set(), set())
+    core, square, reserve = [], None, set()
+    if modern:
+        core, square, reserve = heartland(geo, rng, centers[len(centers)//2])
+        lakes.difference_update(reserve, islands, sea)
+        for h in homes:
+            lakes.difference_update(geo.around(h, 14))
     passes = set()
     slopes = set()
     for _ in range(0 if version >= 4 else n * n // 330):
@@ -181,13 +212,13 @@ def candidate(seed, attempt, layout, version=GENERATOR):
         for p in geo.around(center, radius):
             if geo.dist(p, center) < radius or rng.randrange(3):
                 slopes.add(p)
-    openings = {p for h in homes for p in geo.around(h, 13)}
+    openings = {p for h in homes for p in geo.around(h, 14 if modern else 13)}
     if version >= 4:
-        slopes, passes = ridges(geo, rng, openings | banks | lakes | river)
+        slopes, passes = ridges(geo, rng, openings | banks | lakes | river | sea | islands | reserve)
     slopes.difference_update(openings, banks, lakes, river)
-    walls = slopes | lakes | (river - bridges)
-    nodes = []
-    occupied = walls | banks | set(homes) | passes
+    walls = slopes | lakes | (river - bridges) | sea
+    nodes = list(core)
+    occupied = walls | banks | set(homes) | passes | reserve | islands
 
     def vein(kind, start, dx, dy, sign, length, near=False):
         # A bending, ragged spine. Each new column touches the previous one;
@@ -198,6 +229,8 @@ def candidate(seed, attempt, layout, version=GENERATOR):
             edge = bend + rng.choice((-1, 0, 1)) if i else 1
             if near:
                 edge = max(0, min(2, edge))
+                if modern and kind == "wood":
+                    edge = (1, 1, 2, 2)[i]
             for j in range(min(bend, edge), max(bend, edge) + 1):
                 a, b = x + dx * i - dy * sign * j, y + dy * i + dx * sign * j
                 if not 1 <= a < n - 1 or not 1 <= b < n - 1:
@@ -210,7 +243,12 @@ def candidate(seed, attempt, layout, version=GENERATOR):
                 tiles.append(p)
             bend = edge
         stock = {"ore": 270, "crystal": 190, "gold": 85, "wood": TREE_YIELDS}[kind]
-        nodes.extend((kind, p, stock) for p in tiles)
+        if modern and near and kind != "wood":
+            total = {"ore": 1080, "crystal": 760, "gold": 340}[kind]
+            stock, extra = divmod(total, len(tiles))
+            nodes.extend((kind, p, stock + (i < extra)) for i, p in enumerate(tiles))
+        else:
+            nodes.extend((kind, p, stock) for p in tiles)
         occupied.update(tiles)
         return True
 
@@ -219,7 +257,7 @@ def candidate(seed, attempt, layout, version=GENERATOR):
         hx, hy = geo.point(h)
         rng.shuffle(directions)
         for (dx, dy), kind in zip(directions, DEPOSITS):
-            length = {"ore": 3, "crystal": 2, "gold": 2, "wood": 5}[kind]
+            length = {"ore": 3, "crystal": 2, "gold": 2, "wood": 4 if modern else 5}[kind]
             for _ in range(12):
                 # Vary the approach angle without changing the walking budget.
                 sign = rng.choice((-1, 1))
@@ -249,10 +287,10 @@ def candidate(seed, attempt, layout, version=GENERATOR):
     biomes, post = "", None
     if version >= 3:
         biomes, post = populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings,
-                                 water=river | lakes if version >= 4 else None)
+                                 water=river | lakes | sea if version >= 4 else None, square=square)
     blocked = walls | set(homes) | {p for _, p, _ in nodes}
     reached = flood(geo, homes[0], blocked)
-    walls.update(p for p in range(geo.count) if p not in blocked and p not in reached)
+    walls.update(p for p in range(geo.count) if p not in blocked and p not in reached and p not in islands)
     if version >= 3:
         # Keep the new canopy edible even beside a previously disconnected pocket.
         # Removing an inaccessible tree cannot leave an isolated walkable cell:
@@ -261,16 +299,33 @@ def candidate(seed, attempt, layout, version=GENERATOR):
             if kind == "wood" and not any(q in reached for q in geo.adj[p]):
                 walls.add(p)
         nodes = [node for node in nodes if node[1] not in walls]
+    if sea:
+        # A tiny land pocket cut off by a cliff at the coast belongs to the
+        # inlet, not to an isolated one-cell mountain.
+        fragments = walls - lakes - river - sea
+        fragments -= connected_ridges(geo, fragments)
+        for water in (sea, lakes):
+            queue = [p for p in fragments if any(q in water for q in geo.adj[p])]
+            for p in queue:
+                if p in fragments:
+                    water.add(p)
+                    fragments.remove(p)
+                    queue.extend(geo.adj[p])
+        # Tidal pools completely surrounded by an island are lakes, not ports.
+        navigable = flood(geo, 0, set(range(geo.count)) - sea)
+        lakes.update(sea - navigable)
+        sea = navigable
     return Terrain(
         frozenset(walls), tuple(nodes), tuple(p // n for p in centers[:2]), homes, n,
         version, attempt, tuple(sorted(river)), tuple(sorted(lakes)), tuple(sorted(bridges)),
         tuple(centers), biomes, post, tuple(sorted(passes)),
+        tuple(sorted(sea)), tuple(sorted(islands)), tuple(p for _, p, _ in core),
     )
 
 
 @lru_cache(maxsize=6)
 def frontier(seed, layout="duel"):
-    for attempt in range(32):
+    for attempt in range(64):
         board = candidate(seed, attempt, layout)
         if validate(board):
             return board

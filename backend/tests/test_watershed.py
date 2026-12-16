@@ -144,6 +144,9 @@ def test_fog_holds_tree_memory_until_seen_again():
 def test_actual_harvest_delivery_research_cancellation_and_restore(resource, upgrade, tmp_path):
     g, _, workers = stand()
     team = g.teams[0]
+    team.wood = 0
+    if resource == "gold":
+        team.upgrades.append("goldcraft")
     node = min((o for o in g.resources.values() if o.kind == resource),
                key=lambda o: g.geo.dist(o.pos, g.board.homes[0]))
     order = dict(action="research", product=upgrade, ids=[1])
@@ -201,7 +204,10 @@ def test_truce_both_commands_and_passive_damage_until_two_minutes(speed, hz):
 
 
 def test_speed_only_controls_wall_time_and_ai_uses_both_new_resources():
-    a, b = [Game(dict(mode="watch", seed=42, map="frontier")) for _ in range(2)]
+    # The original economy gives every side both upgrades before minute 3.
+    from app.frontier import candidate, validate
+    board = next(b for i in range(32) if validate(b := candidate(42, i, "duel", version=4)))
+    a, b = [Game(dict(mode="watch", seed=42, map="frontier"), board=board) for _ in range(2)]
     b.speed = 4
     for _ in range(180 * a.hz):
         a.step()
@@ -242,6 +248,7 @@ def test_depot_exchange_is_repeatable_atomic_and_not_scored_twice():
     order = dict(action="trade", ids=[depot.id], product="gold")
     team = g.teams[0]
     team.gold = 28
+    team.upgrades.extend(["gemcraft", "goldcraft"])
     crystal = team.crystal
     score = team.score(g.own(0))
     assert not g.issue(0, "fake", dict(order, product="ore"))[0]
@@ -289,7 +296,7 @@ def test_bridge_and_water_refuse_construction_without_charging():
     water = min(set(game.board.river) - set(game.board.bridges),
                 key=lambda p: game.geo.dist(worker.pos, p))
     for target, reason in [(worker.pos + 1, "переправе"), (water, "воде")]:
-        order = dict(action="build", ids=[worker.id], product="house", at=list(game.geo.point(target)))
+        order = dict(action="build", ids=[worker.id], product="tower", at=list(game.geo.point(target)))
         ok, message = game.issue(0, str(target), order)
         assert not ok and reason in message
         assert wallet == (game.teams[0].ore, game.teams[0].crystal)

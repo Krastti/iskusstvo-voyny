@@ -2,14 +2,14 @@
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter";
-export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2";
+export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft";
 export type Charge = "basic" | "pulse" | "sun";
-export type Product = Unit | Building | Upgrade | Charge;
+export type Product = Unit | Building | Upgrade | Charge | "ship";
 export type Kind = Unit | Building | Resource;
 export type MapName = "valley" | "islands" | "ridge" | "frontier";
-export type Profile = "spark" | "bastion" | "kite" | "forge";
-export type Layout = "duel" | "ffa" | "teams";
+export type Profile = "spark" | "bastion" | "kite" | "forge" | "reactor" | "cedar" | "granite" | "amber";
+export type Layout = "duel" | "ffa" | "teams" | "eight" | "pairs";
 export type Difficulty = "easy" | "normal" | "hard";
 export type Order =
   | "move"
@@ -28,6 +28,7 @@ export type Order =
   | "hire"
   | "drone"
   | "transport"
+  | "sail"
   | "recall"
   | "prepare"
   | "activate";
@@ -47,7 +48,7 @@ export interface Command {
   ids: number[];
   at?: Point; // move, advance, patrol, rally, build
   target?: number; // interact: node, damaged/incomplete ally building, enemy
-  product?: Product | "wood" | "gold" | "ore"; // production and exchanges
+  product?: Product | Resource; // production and exchanges
   append?: boolean;
   index?: number; // cancel: queue index (default last) or unfinished building
 }
@@ -74,14 +75,19 @@ export interface Price {
   hp: number;
   pop: number;
   description: string;
+  reach?: number;
+  sight?: number;
 }
 export interface Rules {
   products: Record<Product, Price>;
+  modernProducts?: Record<Product, Price>;
+  yardRequired?: Product[];
+  shipping?: {pickup: number; seats: number};
   supply: Record<Building, number>;
   maxQueue: number;
   maxPop: number;
   barter: Record<"wood" | "gold", [number, Resource, number]>;
-  market: { hire: number; radius: number; capture: number; wait: number; offers: Record<"ore" | "gold", [number, number]> };
+  market: { hire: number; legacyHire?: number; radius: number; capture: number; wait: number; offers: Partial<Record<Resource, [number, number]>> };
   air: { droneCost: number; flightCost: number; seats: number; pickup: number; reveal: number; survey: number; travel: number; rest: number };
   tech: Partial<Record<Upgrade, Upgrade | null>>;
   charges: Record<Charge, Upgrade>;
@@ -100,6 +106,7 @@ export interface Entity {
   queue: { product: Product; progress: number }[];
   offline?: number;
   charge?: Charge;
+  shipReady?: boolean;
   rally?: Point;
   destination?: Point;
   hit?: Point; // brief contact animation toward a visible target
@@ -114,6 +121,9 @@ export interface Trip {
 }
 export interface Team {
   radius: number;
+  heliRadius?: number;
+  reserved?: number;
+  ship?: {port?: number; returning?: boolean; origin: number; dest: number; start: number; end: number; path: number[]; passengers: {id:number; kind:Unit}[]} | null;
   drone: Trip | null;
   flight: (Trip & { returning: boolean; turn?: number; passengers: {id:number; kind:Unit}[] }) | null;
   airReady: { drone: number; transport: number };
@@ -150,6 +160,7 @@ export interface Notice {
   pos?: Point;
 }
 export interface State {
+  delta?: boolean; removed?: number[];
   type: "state";
   match: string;
   options: Options;
@@ -168,9 +179,12 @@ export interface State {
   post: null | {
     pos: number; radius:number; visible: boolean; ours: boolean;
     owner?: number | null; claim?: number | null; held?: number;
-    room?: boolean; contested?: boolean; staffed?: boolean; ready?: number;
+    room?: boolean; contested?: boolean; staffed?: boolean; ready?: number; hireReady?: number;
   };
   passes: number[];
+  sea?: number[];
+  otherShips?: number[];
+  heart?: number[];
   effects: {kind: Charge; origin?: number; start?: number; pos: number; end: number; radius: number}[];
   river: number[];
   lakes: number[];

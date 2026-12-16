@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from .balance import (
     AIR, BARTER, BUILDINGS, CHARGES, DEPOSITS, HIRE_SECONDS, LEVELS, OFFERS, POST_RADIUS, PRODUCTS, RESOURCES, UNITS,
 )
+from . import balance as rules
 from .grid import grid
+from .modern_brain import ModernPolicy
 
 
 @dataclass(frozen=True)
@@ -26,10 +28,14 @@ PROFILES = {
     "bastion": Profile(42, 87, 5, 15),
     "kite": Profile(71, 45, 4, 8),
     "forge": Profile(51, 74, 6, 28),
+    "reactor": Profile(43, 82, 7, 33),
+    "cedar": Profile(68, 61, 7, 31),
+    "granite": Profile(78, 63, 5, 16),
+    "amber": Profile(58, 65, 5, 21),
 }
 
 
-class Commander:
+class Commander(ModernPolicy):
     def position(self, obj):
         return self.geo.cell(*obj["pos"])
 
@@ -75,6 +81,8 @@ class Commander:
         starts = [homes[s] for s in rivals]
         self.foe = min(starts, key=lambda p: self.geo.dist(p, self.home), default=self.home)
         self.funds = [self.team[k] for k in RESOURCES]
+        self.modern = view["generator"] >= 5
+        self.prices = rules.MODERN_PRODUCTS if self.modern else PRODUCTS
         self.pioneer = view["generator"] >= 3 and profile in ("kite", "forge")
         self.upgrades = self.team["upgrades"] + [t["product"] for u in self.built for t in u["queue"]]
         self.occupied = {self.position(u) for u in view["entities"]}
@@ -109,7 +117,7 @@ class Commander:
                 self.foe = unseen[(self.time // 55) % len(unseen)]
 
     def afford(self, kind, pay=False):
-        price = PRODUCTS[kind]
+        price = self.prices[kind]
         costs = [getattr(price, k) for k in RESOURCES]
         if any(f < c for f, c in zip(self.funds, costs)):
             return False
@@ -254,6 +262,8 @@ class Commander:
         return goal, reason
 
     def strategy(self):
+        if self.modern:
+            return self.modern_strategy()
         goal, reason = self.adapt(*self.choose())
         target, label = self.foe, "к базе соперника"
         if goal == "Укрепление":
@@ -340,7 +350,8 @@ class Commander:
             and (not self.view["post"] or self.geo.square_distance(
                 p, self.view["post"]["pos"]) > POST_RADIUS ** 2)
             and self.view["fog"][p] == "2"
-            and self.geo.dist(p, anchor) >= 2
+            and (kind == "port" or self.geo.dist(p, anchor) >= 2)
+            and (kind != "port" or any(q in self.view["sea"] for q in self.geo.adj[p]))
             and all(self.geo.dist(p, self.position(u)) > 1 for u in self.structures)
         ]
         for p in sorted(
@@ -431,7 +442,11 @@ class Commander:
             post = self.view["post"]
             point = post["pos"] if post and not post["ours"] else self.pass_at(self.main)
             site = next((p for p in self.geo.around(point, 4)
-                         if self.view["fog"][p] != "0" and p not in self.occupied and p not in self.blocks), None)
+                         if self.view["fog"][p] != "0" and p not in self.occupied and p not in self.blocks
+                         and (not self.modern or self.geo.square_distance(self.position(pad), p)
+                              <= team["heliRadius"]**2)
+                         and (not self.modern or sum(q not in self.occupied and q not in self.blocks
+                                                    for q in self.geo.around(p, 2)) >= min(len(people), AIR["seats"]))), None)
             if people and site is not None:
                 reason = "пост не наш, отправлю группу на разведанную площадку" if post and not post["ours"] else "путь разведан, переброшу резерв к проходу"
                 self.investment(self.command("transport", [pad, *people[:AIR["seats"]]], site), reason)
@@ -523,7 +538,7 @@ class Commander:
                     if item in self.upgrades or self.team[k] >= getattr(PRODUCTS[item], k)}
             depot = next((o for o in self.built if o["kind"] == "depot"), None)
             post = self.view["post"]
-            if (post and post.get("room") and self.base and self.time >= HIRE_SECONDS
+            if (post and post.get("room") and self.base and self.time >= getattr(rules, "LEGACY_HIRE", HIRE_SECONDS)
                     and places >= PRODUCTS["shooter"].pop and sum(u["kind"] == "shooter" for u in self.friends) < 2
                     and self.afford("shooter", True)):
                 self.investment(self.command("hire", [self.base]), "гарнизон держит пост, усилю дальнюю поддержку")

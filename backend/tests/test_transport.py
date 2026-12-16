@@ -164,3 +164,21 @@ def test_two_minute_clock_at_normal_and_fourfold_speed(database, monkeypatch, sp
     finally:
         app.state.owner = None
         app.state.store.close()
+
+
+def test_large_observer_delta_is_opt_in_and_resets_on_load(database):
+    with TestClient(app) as c, c.websocket_connect("/api/ws") as ws:
+        read(ws, "ready")
+        options = dict(layout="pairs", mode="watch", seed=42)
+        first = request(ws, "start", compact=True, options=options)
+        assert not first.get("delta") and first["sea"] and first["walls"]
+        assert any(e["side"] < 0 for e in first["entities"])
+        next_frame = request(ws, "pause", paused=True)
+        assert next_frame["delta"] and not next_frame["sea"] and not next_frame["walls"]
+        assert not next_frame["removed"] and all(e["side"] >= 0 for e in next_frame["entities"])
+        resumed = request(ws, "resume", compact=True, match=first["match"])
+        assert not resumed.get("delta") and first["sea"] == resumed["sea"]
+        # The request flag never promotes the human player's redacted view.
+        human = request(ws, "start", compact=True, options=dict(options, mode="play"))
+        assert human["teams"][1] is None and not human.get("delta")
+        assert not request(ws, "pause", paused=True).get("delta")

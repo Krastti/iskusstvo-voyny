@@ -5,8 +5,13 @@ from .balance import (
     CHARGES,
     EXCHANGE_SECONDS,
     HIRE_SECONDS,
+    LEGACY_HIRE,
+    MINING,
+    YARD_REQUIRED,
+    CIVIL_BUILDINGS,
     board_radius,
     OFFERS,
+    MODERN_OFFERS,
     POST_RADIUS,
     BUILDINGS,
     RESOURCES,
@@ -25,6 +30,7 @@ from .model import Command
 from .market import hiring_cell, plaza
 from .expeditions import fly, return_home, start_zone
 from .grid import bit
+from .shipping import sail, coast
 
 
 class Refused(ValueError):
@@ -36,7 +42,16 @@ def require(ok, message):
         raise Refused(message)
 
 
+def unlocked(team, kind):
+    if team.modern and kind in MINING:
+        upgrade = MINING[kind]
+        require(upgrade in team.upgrades, f"Нужно исследование «{PRODUCTS[upgrade].label}» в строительном дворе")
+
+
 def spend(team, price):
+    for kind in MINING:
+        if getattr(price, kind):
+            unlocked(team, kind)
     missing = [f"{MATERIALS[k]}: {getattr(price, k)}" for k in RESOURCES
                if getattr(team, k) < getattr(price, k)]
     require(not missing, "Нужно: " + ", ".join(missing))
@@ -58,7 +73,7 @@ def cancel(game, side, building, index):
         kind, factor = items.pop(index if index is not None else -1)["product"], 1
     refunds = []
     for k in RESOURCES:
-        count = int(getattr(PRODUCTS[kind], k) * factor)
+        count = int(getattr(team.prices[kind], k) * factor)
         if count:
             setattr(team, k, getattr(team, k) + count)
             refunds.append(f"{MATERIALS[k]}: {count}")
@@ -96,6 +111,8 @@ def execute(game, side: int, cmd: Command):
 
     if action not in ("cancel", "exchange", "hire", "recall"):
         require(not any(u.offline > game.tick for u in group), "Здание временно отключено")
+    if action == "sail":
+        return sail(game, side, group, dest, require)
     if action in ("drone", "transport", "recall", "prepare", "activate"):
         require(game.board.version >= 3, "Нужен Рубеж с биомами")
         if action == "recall":
@@ -109,7 +126,7 @@ def execute(game, side: int, cmd: Command):
         if action == "prepare":
             require(product in CHARGES and CHARGES[product] in team.upgrades, "Сначала изучите эту ступень")
             require(not obj.charge and not obj.queue, "В шахте уже есть заряд")
-            price = PRODUCTS[product]
+            price = team.prices[product]
             spend(team, price)
             obj.queue.append(dict(product=product, remaining=price.seconds * game.hz))
             return price.label + ": начата подготовка"
@@ -126,18 +143,23 @@ def execute(game, side: int, cmd: Command):
         square = plaza(game, side)
         require(square, "На этой карте нет торгового поста")
         if action == "hire":
-            require(game.tick >= HIRE_SECONDS * game.hz, "Стрелок доступен с 15:00")
+            threshold = HIRE_SECONDS if team.modern else LEGACY_HIRE
+            require(game.tick >= threshold * game.hz, f"Стрелок доступен с {threshold // 60}:00")
             require(not product or product == "shooter", "На посту доступен только стрелок")
         else:
-            require(product in OFFERS, "Нет такого обмена на посту")
+            offers = MODERN_OFFERS if team.modern else OFFERS
+            require(product in offers, "Нет такого обмена на посту")
         require(not game.truce, "До 2:00 торговый пост закрыт")
         require(square["ours"], "Сначала займите торговый пост")
         require(square["visible"] and not square["contested"], "Удерживайте пост без соперников")
         require(square["staffed"], "Нужен свой или союзный отряд на посту")
         if action == "hire":
-            price = PRODUCTS["shooter"]
+            require(game.tick >= square["hireReady"], "Дождитесь следующего найма")
+            unlocked(team, "crystal")
+            price = team.prices["shooter"]
             pop, cap = team.capacity(own)
-            require(pop + price.pop <= cap, "Не хватает мест. Постройте жильё")
+            require(not price.pop or pop + price.pop <= cap, "Не хватает мест. Постройте " +
+                    ("казармы" if team.modern else "жильё"))
             pos = hiring_cell(game)
             require(pos is not None, "Освободите центр торгового поста")
             spend(team, price)
@@ -146,7 +168,8 @@ def execute(game, side: int, cmd: Command):
             game.notice(side, "На торговом посту нанят стрелок", pos)
             return "Стрелок нанят"
         require(game.tick >= square["ready"], "Подождите до следующей сделки")
-        cost, count = OFFERS[product]
+        unlocked(team, product)
+        cost, count = offers[product]
         require(team.wood >= cost, f"Нужно древесины: {cost}")
         team.wood -= cost
         setattr(team, product, getattr(team, product) + count)
@@ -158,6 +181,8 @@ def execute(game, side: int, cmd: Command):
         require(len(group) == 1 and obj.kind == "depot" and not obj.remaining, "Нужен готовый склад")
         require(product in BARTER and game.board.version >= 2, "Нет такого обмена")
         cost, reward, count = BARTER[product]
+        unlocked(team, reward)
+        unlocked(team, product)
         require(getattr(team, product) >= cost, f"Нужно: {MATERIALS[product]}: {cost}")
         setattr(team, product, getattr(team, product) - cost)
         setattr(team, reward, getattr(team, reward) + count)
@@ -185,7 +210,7 @@ def execute(game, side: int, cmd: Command):
             require(game.board.version >= 3, "Нужен Рубеж с биомами")
             need = TECH[product]
             require(not need or need in team.upgrades, "Сначала завершите предыдущее исследование")
-        price = PRODUCTS[product]
+        price = team.prices[product]
         if action == "research":
             require(product in UPGRADES, "Выберите улучшение")
             require(
@@ -194,9 +219,13 @@ def execute(game, side: int, cmd: Command):
                 "Уже изучено или исследуется",
             )
         else:
-            require(product in UNITS, "Выберите отряд")
+            require(product in UNITS or product == "ship", "Выберите отряд")
+            if product == "ship":
+                require(not obj.ship_ready and not obj.queue
+                        and not (team.ship and team.ship["port"] == obj.id), "В порту уже есть корабль")
             pop, cap = team.capacity(own)
-            require(pop + price.pop <= cap, "Не хватает мест. Постройте жильё")
+            require(not price.pop or pop + price.pop <= cap, "Не хватает мест. Постройте " +
+                    ("казармы" if team.modern else "жильё"))
         spend(team, price)
         obj.queue.append(dict(product=product, remaining=price.seconds * game.hz))
         return f"{price.label}: в очереди"
@@ -206,6 +235,15 @@ def execute(game, side: int, cmd: Command):
         require(all(len(u.pending) < MAX_ORDERS for u in group), "Очередь приказов заполнена")
     if action == "build":
         require(product in BUILDINGS and all(u.kind == "worker" for u in group), "Нужны рабочие")
+        if product in CIVIL_BUILDINGS:
+            require(team.modern, "Нужно новое поколение Рубежа")
+        if team.modern:
+            require(product != "house", "Лимит армии теперь расширяют казармы")
+            if product in YARD_REQUIRED:
+                require(any(u.kind == "yard" and not u.remaining for u in own),
+                        "Сначала постройте строительный двор")
+        if product == "port":
+            require(coast(game, dest), "Порту нужен свободный берег моря")
         if product in NEW_BUILDINGS:
             require(game.board.version >= 3, "Новые здания доступны на Рубеже с биомами")
             if product == "well":
@@ -226,7 +264,7 @@ def execute(game, side: int, cmd: Command):
             all(game.geo.route(u.pos, dest, blocks, adjacent=True) is not None for u in group),
             "К стройке нет прохода",
         )
-        spend(team, PRODUCTS[product])
+        spend(team, team.prices[product])
         foundation = game.spawn(product, side, dest, building=True)
         for u in group:
             u.assign(dict(action="build", target=foundation.id, pos=dest), cmd.append)
@@ -262,6 +300,7 @@ def execute(game, side: int, cmd: Command):
         else:
             require(all(u.kind == "worker" for u in group), "Выберите рабочих")
             if target.kind in RESOURCES:
+                unlocked(team, target.kind)
                 require(target.hp > 0, "Источник истощён")
                 job = "gather"
             elif target.kind in ("hq", "depot") and not target.remaining and all(u.cargo for u in group):

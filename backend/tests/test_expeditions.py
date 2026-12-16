@@ -13,6 +13,7 @@ def sandbox(layout="duel"):
     for team in g.teams:
         team.profile = "human"
         team.oil = 64
+        team.upgrades.extend(["gemcraft", "goldcraft"])
         team.ore = team.crystal = team.gold = 500
     return g
 
@@ -110,7 +111,7 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
     near = next(p for p in g.geo.around(h, 25)
                 if g.geo.dist(p, h) >= 18 and p not in g.blocks)
     silo = g.spawn("silo", 0, near)
-    g.teams[0].upgrades = list(CHARGES.values())
+    g.teams[0].upgrades.extend(CHARGES.values())
     g.tick = g.truce_until - (PRODUCTS[kind].seconds + 1) * g.hz
     cmd = dict(action="prepare", ids=[silo.id], product=kind)
     assert g.issue(0, "pay", cmd)[0] and not g.issue(0, "pay", cmd)[0]

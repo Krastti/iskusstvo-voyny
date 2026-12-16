@@ -56,7 +56,9 @@ def produce(game):
         side = factory.side
         team = game.teams[side]
         product = job["product"]
-        if product in CHARGES:
+        if product == "ship":
+            factory.ship_ready = True
+        elif product in CHARGES:
             factory.charge = product
         elif product in UPGRADES:
             team.upgrades.append(product)
@@ -92,10 +94,16 @@ def closest_depot(game, worker):
     own = game.own(worker.side)
     candidates = [u for u in own if u.kind in ("hq", "depot") and not u.remaining]
     blocks = game.known_blocks(worker.side)
+    # Compare real paths, not just the dry distance across a river or ridge.
+    best = None
+    distance = game.geo.count
     for depot in sorted(candidates, key=lambda u: game.geo.dist(u.pos, worker.pos)):
-        if game.geo.route(worker.pos, depot.pos, blocks, adjacent=True) is not None:
-            return depot
-    return None
+        if game.geo.dist(depot.pos, worker.pos) - 1 >= distance:
+            break
+        path = game.geo.route(worker.pos, depot.pos, blocks, adjacent=True)
+        if path is not None and len(path) < distance:
+            best, distance = depot, len(path)
+    return best
 
 
 def credit(game, owner, kind, count):
@@ -180,6 +188,28 @@ def service(game, worker):
             )
             worker.finish()
     elif action == "repair" and target.hp < target.max_hp:
+        if team.modern:
+            if game.tick - target.damaged_at < 3 * game.hz:
+                worker.work = 0
+                return
+            worker.work += 1
+            if worker.work < game.hz or game.tick - target.repaired_at < game.hz:
+                return
+            # One board of wood buys eight points on this building. Preserve
+            # the unused fraction on small repairs, even across a save/load.
+            if not target.repair_credit:
+                if not team.wood:
+                    game.notice(worker.side, "Нет древесины для ремонта", worker.pos)
+                    worker.finish()
+                    return
+                target.repair_credit = REPAIR_HP
+                team.wood -= 1
+            gain = min(target.repair_credit, target.max_hp - target.hp)
+            target.hp += gain
+            target.repair_credit -= gain
+            target.repaired_at = game.tick
+            worker.work = 0
+            return
         worker.work += 1
         if worker.work >= game.hz:
             if team.ore < REPAIR_COST:

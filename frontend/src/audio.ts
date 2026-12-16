@@ -100,7 +100,7 @@ const notes: Record<Cue, Note[]> = {
 
 // A shoreline counts once irrespective of how many cells describe it.
 // Unexplored water and all non-visible trees remain silent.
-export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog" | "biomes">,
+export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog" | "biomes"> & { sea?: number[] },
                             [x, y]: Point, scale: number) {
   const falloff = (d: number) => {
     const t = Math.max(0, 1 - d / 16);
@@ -108,8 +108,17 @@ export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "enti
   };
   const zoom = Math.min(1, 12 / (scale + 8));
   let distance = 16 ** 2, forest = 0;
-  for (const cells of [state.river, state.lakes]) {
-    for (const p of cells) {
+  // Terrain coordinates are sorted. Restrict a large sea to the rows close enough to hear.
+  const lo = Math.max(0, Math.floor(y - 16)) * state.size;
+  const hi = (Math.ceil(y + 16) + 1) * state.size;
+  for (const cells of [state.river, state.lakes, state.sea ?? []]) {
+    let a = 0, b = cells.length;
+    while (a < b) {
+      const m = (a + b) >>> 1;
+      if (cells[m] < lo) a = m + 1; else b = m;
+    }
+    for (let i = a; i < cells.length && cells[i] < hi; i++) {
+      const p = cells[i];
       if (state.fog[p] === "0") continue;
       const dx = p % state.size - x, dy = Math.floor(p / state.size) - y;
       distance = Math.min(distance, dx * dx + dy * dy);

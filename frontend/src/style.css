@@ -731,3 +731,35 @@ kbd {
 @media (max-width: 1100px) {
   #orders:has(> .projects) { grid-template-columns: repeat(3,minmax(0,1fr)); }
 }
+
+/* Eight commanders: keep the field usable; scroll the economy horizontally. */
+.side4 { --side: #dec1ff; }
+.side5 { --side: #f8e983; }
+.side6 { --side: #9cf078; }
+.side7 { --side: #ff8177; }
+.team-stat :is(.side4,.side5,.side6,.side7) { color: var(--side); }
+#economy.economy-eight { justify-content: flex-start; }
+#economy.economy-eight .team-stat { flex: 0 0 auto; }
+.army-limit { display: inline-flex; gap: .3em; align-items: center; white-space: nowrap; }
+#newForm .dialog-actions {
+  position: sticky;
+  bottom: -22px;
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+  padding-block: 8px;
+  z-index: 1;
+}
+.orders-panel { min-height: 0; overflow-y: auto; }
+.game { grid-template-columns: minmax(0, 1fr); }
+.topbar, .hud, .hud > section { min-width: 0; }
+@media (min-width: 1150px) {
+  #economy.economy-eight { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: 1; }
+  #economy.economy-eight .team-stat { border: 0; gap: 1px 3px; white-space: nowrap; padding-inline: 3px; }
+  #economy.economy-eight .icon { width: 11px; height: 11px; }
+}
+
+/* Four alliances, two rows per alliance; avoid clipping the last pair on 768p. */
+#observer:has(.observer-side:nth-child(8)) .observer-side {
+  padding: 1px 0;
+  line-height: 1.16;
+}

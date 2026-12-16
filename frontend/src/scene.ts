@@ -1,5 +1,6 @@
 import * as T from "three";
 import { airframes } from "./flights";
+import { shipPose } from "./ships";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
 import type { Building, Entity, Kind, Point, Resource, State } from "./types";
@@ -28,6 +29,22 @@ const art: Record<Kind, Part[]> = {
     [-.4,.74,-.35,.26,.17,.29,22],[-.4,.86,-.35,.29,.07,.31,1]],
   silo: [[0,.09,0,.95,.18,.90,2],[0,.29,0,.81,.24,.78],[0,.5,0,.74,.18,.70,2],
     [0,.66,0,.54,.16,.51,1],[0,.78,0,.35,.09,.32,3],[0,.41,.38,.32,.23,.06,21]],
+  yard: [[0,.09,0,1.04,.18,1.04,9], [0,.16,.34,.92,.13,.25,10],
+    ...[-.39,.39].map((x):Part=>[x,.6,-.32,.095,1.11,.095,2]),
+    [0,1.11,-.32,.9,.13,.12],[.2,.9,-.32,.05,.33,.06,3],
+    [-.25,.25,.21,.35,.27,.25,10],[.26,.24,.14,.29,.21,.4,9]],
+  barracks: [[0,.08,0,.99,.16,.93,2],[0,.32,0,.88,.42,.67],[0,.58,0,.94,.18,.77,1,2,Math.PI/4],
+    [-.24,.34,.35,.17,.12,.04,22],[.24,.34,.35,.17,.12,.04,22],[0,.28,.37,.21,.34,.1,2],
+    [.34,.65,-.32,.06,.33,.06,2],[.44,.78,-.32,.22,.10,.045]],
+  tower: [[0,.07,0,.84,.14,.84,2],
+    ...[-.25,.25].flatMap(a=>[-.25,.25].map((b):Part=>[a,.57,b,.11,1.08,.11,9])),
+    [0,.68,0,.62,.06,.62,10],[0,1.10,0,.79,.13,.79],
+    [0,1.26,0,.63,.24,.64,2],[0,1.44,0,.85,.16,.81,1],
+    [0,1.28,.34,.30,.13,.07,12], [.34,1.28,0,.07,.13,.30,12]],
+  port: [[0,.09,0,.99,.18,.99,9],[0,.17,0,.92,.08,.92,10],
+    [-.25,.40,-.19,.39,.39,.38],[-.25,.64,-.19,.48,.14,.46,1],
+    [.28,.58,.08,.11,.84,.11,2],[.12,.98,.08,.44,.10,.10,3],
+    [-.08,.87,.08,.045,.24,.05,2],[0,.23,.38,.16,.15,.13,1]],
   oil: [[0,.055,0,.93,.1,.90,10],[.02,.12,-.03,.82,.055,.73,21],[.07,.15,.01,.55,.026,.55,2],
     [.12,.18,.05,.40,.03,.21,21],[-.13,.205,-.13,.25,.035,.08,22],[-.22,.39,.2,.16,.40,.17,21],
     [-.22,.62,.2,.09,.09,.09,22]],
@@ -68,12 +85,13 @@ const farNodes:Record<Resource,Part[]> = {
   crystal: [[0,.28,0,.62,.58,.62,4,0,.44]],
   wood: [[0,.36,0,.76,.64,.76,14],[0,.86,0,.44,.41,.44,16]],
 };
-const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo"]);
+const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port"]);
 const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil";
 const cargoPaint = {ore:7,crystal:4,wood:18,gold:11,oil:22};
 const limit = (v:number,lo:number,hi:number) => lo>hi ? (lo+hi)/2 : Math.max(lo,Math.min(hi,v));
 const hash = (i:number) => ((Math.imul(i ^ 0x78a54aa3,1597334677) >>> 9) % 4096) / 4096;
-const palettes = [[0x26ccb1,0xc0fff0],[0xf47d42,0xffddb4],[0x539dff,0xd9edff],[0xe564b7,0xffd5ec]];
+const palettes = [[0x26ccb1,0xc0fff0],[0xf47d42,0xffddb4],[0x539dff,0xd9edff],[0xe564b7,0xffd5ec],
+  [0xdec1ff,0xf4ddff],[0xf8e983,0xfff2b5],[0x9cf078,0xc3ffad],[0xff8177,0xffc7ba]];
 const SQ2=Math.sqrt(2), SQ6=Math.sqrt(6);
 const START_SCALE=7.8;
 const rockPalette = [0x829694,0x566663,0x364b48,0xffce62,0xc0a1ff,
@@ -103,7 +121,7 @@ export class Battlefield {
   private tracks = new Map<number,Track>();
   private selected = new Set<number>();
   private walls = new Set<number>();
-  private wet = new Uint8Array(64*64); // 1 river, 2 lake, 3 bridge, 0 dry
+  private wet = new Uint8Array(64*64); // 1 river, 2 lake, 3 bridge, 4 sea, 0 dry
   private shore = new Uint8Array(64*64); // dry banks and near-shore shallows
   private flow = {value:0};
   private waterInView = false;
@@ -122,6 +140,7 @@ export class Battlefield {
   private rocks:Batch;
   private passTiles=new Set<number>();
   private boundaryAt:Point|null=null;
+  private boundaryRadii?:number[];
   private motion:Batch;
   private lastTickAt=0;
   private movingSky=false;
@@ -281,6 +300,7 @@ export class Battlefield {
     this.shore=new Uint8Array(n*n);
     for(const i of s.river) this.wet[i]=1;
     for(const i of s.lakes) this.wet[i]=2;
+    for(const i of s.sea ?? []) this.wet[i]=4;
     for(const i of s.bridges) this.wet[i]=3;
     for(let i=0;i<n*n;i++) {
       if(!this.wet[i]) continue;
@@ -335,7 +355,7 @@ export class Battlefield {
           if(this.passTiles.has(i)) t.setHex(0xe2bb81).multiplyScalar(.92+.13*roll);
           if(this.wet[i]){
             const color = this.wet[i]===3 ? 0x905e39 : this.shore[i] ? 0x50b4ad
-              : this.wet[i]===1 ? 0x2488a7 : 0x30789b;
+              : this.wet[i]===1 ? 0x2488a7 : this.wet[i]===4 ? 0x1b628b : 0x30789b;
             t.setHex(color).multiplyScalar(.92+roll*.17);
           }else if(this.shore[i] && !this.walls.has(i)){
             t.lerp(f.setHex(0xceb884),.60+roll*.32);
@@ -347,7 +367,7 @@ export class Battlefield {
         this.groundPixels[p]=Math.round(limit(t.r,0,1)*255);
         this.groundPixels[p+1]=Math.round(limit(t.g,0,1)*255);
         this.groundPixels[p+2]=Math.round(limit(t.b,0,1)*255);
-        this.groundPixels[p+3]=v!=="0" && this.wet[i]===1 ? 180 : v!=="0" && this.wet[i]===2 ? 80 : 255;
+        this.groundPixels[p+3]=v!=="0" && this.wet[i]===1 ? 180 : v!=="0" && (this.wet[i]===2 || this.wet[i]===4) ? 80 : 255;
       }
       this.paintedFog=this.fog;
       this.groundTexture.needsUpdate=true;
@@ -569,15 +589,15 @@ export class Battlefield {
         const index=t.indicator[it++];
         if(index>=0)this.draw(this.indicators,index,a,y,b,w,h,d,col,rot);
       };
-      // Four preattentive glyphs: allied pair share a single/repeated motif.
+      // Each consecutive pair shares a motif count; shape distinguishes its members.
       if(faction){
-        const glyph=e.side>=2 ? 2 : 1;
+        const glyph=(e.side>>1) + 1;
         const diamond=e.side%2===0;
         const tileX=x+.33,tileZ=z+.32,col=this.paint(t,1);
-        indicator(tileX,.025,tileZ,.29,.024,.20,0x242f38);
+        indicator(tileX,.025,tileZ,.15+glyph*.10,.024,.20,0x242f38);
         for(let g=0;g<glyph;g++){
-          const a=tileX+(g-(glyph-1)/2)*.116;
-          indicator(a,.043,tileZ,diamond?.075:.125,.016,diamond?.075:.039,col,diamond?Math.PI/4:-.40);
+          const a=tileX+(g-(glyph-1)/2)*.096;
+          indicator(a,.043,tileZ,diamond?.064:.081,.016,diamond?.075:.039,col,diamond?Math.PI/4:-.40);
         }
       }
       if(selected){
@@ -588,7 +608,7 @@ export class Battlefield {
       }
       if(faction && (selected || e.hp<e.maxHp || e.progress<1)){
         const ratio=limit(e.progress<1?e.progress:e.hp/e.maxHp,0,1);
-        const y=base?1.00:.65;
+        const y=e.kind==="tower" ? 1.65 : base ? 1.12 : .69;
         // The bar follows the screen horizontal rather than the diagonal tile grid.
         const shift=(ratio-1)*.35/SQ2;
         indicator(x,y,z,.74,.048,.12,0x202c2e,Math.PI/4);
@@ -599,6 +619,20 @@ export class Battlefield {
         for(const a of [-.42,.42]) for(const b of [-.40,.40]) indicator(x+a,.27,z+b,.06,.54,.06,color);
       }
       if(e.offline) for(const sign of [-1,1]) indicator(x,.99,z,.76,.05,.085,0xff7663,sign*Math.PI/4);
+      if(e.kind==="tower" && e.progress===1 && !e.offline) {
+        // Warm pool and lit windows: visual only, never a source of map visibility.
+        indicator(x,.033,z,1.70,.022,1.70,0x927341);
+        indicator(x,.042,z,1.26,.022,1.26,0xc39449);
+      }
+      if(e.kind==="port" && e.shipReady && e.progress===1) {
+        const [dx,dz]=([[1,0],[0,1],[-1,0],[0,-1]].find(([a,b])=>
+          x+a>=0 && x+a<this.size && this.wet[(z+b)*this.size+x+a]===4) ?? [0,1]);
+        const cx=x+.83*dx,cz=z+.83*dz;
+        const yaw=Math.atan2(dx,dz);
+        indicator(cx,.14,cz,.51,.22,.93,0x173644,yaw);
+        indicator(cx,.26,cz,.54,.10,.95,this.paint(t,0),yaw);
+        indicator(cx+dx*.28,.36,cz+dz*.28,.35,.17,.29,0x9beaff,yaw);
+      }
       if(e.charge) indicator(x,.91,z,.23,.13,.23,0xffbf22);
       if(e.cargo) indicator(x+.19,.28+bob,z+.12,.14,.14,.14,rockPalette[cargoPaint[e.cargo.kind]]);
     }
@@ -645,20 +679,29 @@ export class Battlefield {
       }
     }
     for(const zone of s.effects) circle(zone.pos,zone.radius,0xff654e);
+    for(const id of this.selected) {
+      const e=this.tracks.get(id)?.e;
+      if(e?.kind!=="tower" || e.progress<1)continue;
+      const p=e.pos[1]*s.size+e.pos[0];
+      circle(p,15,0x63dbee);
+      circle(p,6,0xffbb60);
+    }
     if(this.boundaryAt && s.teams[0]) {
       const [cx,cy] = this.boundaryAt;
-      const radius = s.teams[0].radius;
-      // Draw the same integer edge accepted by the server, not a ballistic path.
-      for(let dx=-radius;dx<=radius;dx++){
-        const dy=Math.floor(Math.sqrt(radius*radius-dx*dx));
-        for(const [a,b] of [[dx,dy],[dx,-dy],[dy,dx],[-dy,dx]]){
-          const x=cx+a,y=cy+b;
-          if(x>=0 && y>=0 && x<s.size && y<s.size) block(x,.18,y,.67,.085,.67,0xffdc58);
+      for(const radius of this.boundaryRadii ?? [s.teams[0].radius]) {
+        // Draw the exact integer edge accepted by the server.
+        for(let dx=-radius;dx<=radius;dx++){
+          const dy=Math.floor(Math.sqrt(radius*radius-dx*dx));
+          for(const [a,b] of [[dx,dy],[dx,-dy],[dy,dx],[-dy,dx]]){
+            const x=cx+a,y=cy+b;
+            if(x>=0 && y>=0 && x<s.size && y<s.size) block(x,.18,y,.67,.085,.67,0xffdc58);
+          }
         }
       }
     }
   }
-  boundary(at:Point|null):void {
+  boundary(at:Point|null,radii?:number[]):void {
+    this.boundaryRadii=radii;
     this.boundaryAt=at;
     this.repaint(performance.now(), true);
   }
@@ -673,13 +716,40 @@ export class Battlefield {
     const tick=s.tick+dt*s.hz*s.speed;
     const frames=airframes(s,tick);
     this.bursts=this.bursts.filter(b=>tick-b.tick<s.hz*.9);
-    if(!this.movingSky && !frames.length && !this.bursts.length) return;
-    this.movingSky=!!(frames.length || this.bursts.length);
+    const ships = s.teams.flatMap((team,side)=>team?.ship ? [{side, ship:team.ship}] : []);
+    const contacts=s.otherShips ?? [];
+    if(!this.movingSky && !frames.length && !this.bursts.length && !ships.length && !contacts.length) return;
+    this.movingSky=!!(frames.length || this.bursts.length || ships.length || contacts.length);
     let used=0;
     const box=(x:number,y:number,z:number,w:number,h:number,d:number,color:number,yaw=0)=>{
       if(used<2048)this.draw(this.motion,used++,x,y,z,w,h,d,color,yaw);
     };
     const time=tick/s.hz;
+    for(const p of contacts) {
+      if(s.fog[p]!=="2")continue;
+      const x=p%s.size,z=Math.floor(p/s.size);
+      box(x,.15,z,.62,.27,1.18,0x243245);
+      box(x,.31,z,.68,.11,1.08,0xff796a);
+      box(x,.42,z+.38,.49,.21,.36,0xd7e9dd);
+      box(x,.50,z+.48,.38,.10,.16,0x63dbee);
+    }
+    for(const {side,ship} of ships) {
+      const pose=shipPose(ship,tick,s.size,s.fog,s.options.mode === "play" && side === 0);
+      if(!pose)continue;
+      const {x,z,dx,dz,yaw}=pose;
+      const drift=.02*Math.sin(time*3+side), tint=palettes[side][0];
+      box(x,.15+drift,z,.62,.27,1.18,0x173644,yaw);
+      box(x,.31+drift,z,.68,.11,1.08,tint,yaw);
+      box(x+dx*.38,.41+drift,z+dz*.38,.49,.21,.36,0xd7e9dd,yaw);
+      box(x+dx*.48,.49+drift,z+dz*.48,.38,.10,.16,0x63dbee,yaw);
+      box(x-dx*.29,.39+drift,z-dz*.29,.48,.11,.39,0x9f6946,yaw);
+      box(x-dx*.33,.56+drift,z-dz*.33,.07,.36,.07,0x173644,yaw);
+      box(x-dx*.32,.70+drift,z-dz*.32,.28,.13,.065,tint,yaw);
+      if(dx || dz) for(const side of [-1,1]) {
+        const wx=x-dx*.70+dz*side*.28, wz=z-dz*.70-dx*side*.28;
+        box(wx,.018,wz,.081,.021,.42,0x81d0d5,yaw+side*.31);
+      }
+    }
     for(const {kind,side,pos:[x,z],height:y,phase:f} of frames) {
       const paint=side<0 ? this.tint(kind) : palettes[side][0];
       const dark=0x203445, glass=0x9ceeff, white=0xfff5df;

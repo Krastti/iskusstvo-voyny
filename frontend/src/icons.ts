@@ -1,5 +1,10 @@
 // Small original line glyphs, always paired with a label or accessible name.
 const paths: Record<string, string> = {
+  yard: "M3 20h18v2H3z M6 20V4h3v16 M8 4h13l-2 4H8 M17 8v5l-2 2",
+  barracks: "M3 20h18V9h-4V5H7v4H3z M9 20v-6h6v6 M9 10h6",
+  tower: "M6 22 9 10h6l3 12 M8 17h8 M6 10V4h3v2h2V4h2v2h2V4h3v6z",
+  port: "M2 14h20 M4 14v7 M20 14v7 M4 10V5h13l-2 5 M2 22q3-3 6 0 4-3 8 0 3-3 6 0",
+  ship: "M2 14h20l-5 5H6z M6 14V8h10v6 M8 8V5h4v3 M2 22q3-3 6 0 4-3 8 0 3-3 6 0",
   ore: "M3 16 7 6h10l4 10-4 3H7z M3 16h18 M9 16l2-10 M15 16l-2-10",
   crystal: "M12 2 21 9 12 22 3 9z M3 9h18 M12 2 8 9l4 13 4-13z",
   wood: "M12 2 5 11h3l-5 6h18l-5-6h3z M12 17v5 M9 22h6",
@@ -46,6 +51,9 @@ const paths: Record<string, string> = {
   settings: "M4 6h5 M13 6h7 M9 4h4v4H9z M4 17h9 M17 17h3 M13 15h4v4h-4z",
   help: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9a3 3 0 1 1 5 2l-2 2v1 M12 17h.1",
 };
+paths.sail = paths.ship;
+paths.gemcraft = paths.crystal;
+paths.goldcraft = paths.gold;
 paths.guard = paths.armor = paths.hold;
 paths.tools = paths.carpentry;
 paths.drilling = paths.well;

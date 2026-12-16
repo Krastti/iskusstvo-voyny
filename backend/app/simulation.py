@@ -6,6 +6,7 @@ import json
 from pydantic import ValidationError
 
 from .balance import (
+    START_WOOD, LEVELS,
     DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS,
     REGROW_SECONDS, TRUCE_SECONDS, VERSION,
 )
@@ -13,6 +14,7 @@ from .brain import Commander
 from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
 from .market import control
+from .shipping import update_ships
 from .expeditions import air_vision, update_air, update_zones
 from .model import Command, Entity, Options, Team, public_world, vision
 from .orders import Refused, execute
@@ -39,10 +41,15 @@ class Game:
             else generate(self.options.map, self.options.scenario == 4)
         )
         self.geo = grid(self.board.size)
+        self.sea = frozenset(self.board.sea)
+        self.ridges = self.board.walls.difference(self.board.river, self.board.lakes, self.sea)
+        self.tower_masks = {}
         self.rng = self.options.seed
         self.events = []
         n = len(self.board.homes)
         self.alliances = [0, 1, 0, 1] if self.options.layout == "teams" else list(range(n))
+        if self.options.layout == "pairs":
+            self.alliances = [s // 2 for s in range(n)]
         self.effects = []
         self.market = dict(owner=None, claim=None, held=0, ready=[0] * n)
         self.eliminated = []
@@ -59,9 +66,12 @@ class Game:
         self.blocks = set(self.board.walls)
         self.next_ids = list(range(1, n + 2))
         other = "spark" if self.options.opponent == "bastion" else "bastion"
-        defaults = [other, self.options.opponent, "kite", "forge"]
+        defaults = [other, self.options.opponent, "kite", "forge", "reactor", "cedar", "granite", "amber"]
         profiles = self.options.profiles or defaults[:n]
         self.teams = [Team(p) for p in profiles]
+        if self.board.version >= 5:
+            for team in self.teams:
+                team.modern, team.crystal, team.wood = True, 0, START_WOOD
         if self.options.mode == "play":
             self.teams[0].profile = "human"
         self.start_position()
@@ -161,7 +171,7 @@ class Game:
         return self.board.walls | known
 
     def observe(self):
-        self.eyes = vision(self.actors.values(), self.geo, self.alliances)
+        self.eyes = vision(self.actors.values(), self.geo, self.alliances, self)
         air_vision(self)
         for s, team in enumerate(self.teams):
             team.explored |= self.eyes[s]
@@ -224,6 +234,11 @@ class Game:
         if self.tick % self.hz == 0:
             for s, team in enumerate(self.teams):
                 if team.profile != "human" and s not in self.eliminated:
+                    # Only these two profiles react to changing crossings between
+                    # strategic turns. Avoid packing a 65,536-cell fog plane for a no-op.
+                    if (team.modern and team.profile not in ("kite", "forge")
+                            and (self.tick // self.hz) % LEVELS[self.options.difficulty][0]):
+                        continue
                     agent = Commander(
                         public_world(self, s, planning=True), s, team.profile, team.memory, self.rng
                     )
@@ -243,7 +258,10 @@ class Game:
                 answers = [self.issue(s, uid, data) for uid, data in commands]
             elif s in choices:
                 orders, memory, goal, reason, label = choices[s]
+                previous_status = team.memory.get("status")
                 team.memory = memory
+                if memory.get("status") and memory["status"] != previous_status:
+                    self.notice(s, f'{NAMES[team.profile]} · Utility AI · {memory["status"]}')
                 statuses = [self.issue(s, f"ai:{self.tick}:{i}", data) for i, data in enumerate(orders)]
                 for order, (ok, _) in zip(orders, statuses):
                     if not ok:
@@ -269,6 +287,8 @@ class Game:
             regrow(self)
         produce(self)
         update_air(self)
+        if self.sea:
+            update_ships(self)
         engaged, effects = contacts(self)
         update_zones(self, effects)
         movement(self, engaged)
@@ -284,13 +304,13 @@ class Game:
     def finish_if_needed(self):
         bases = {u.side for u in self.actors.values() if u.kind == "hq" and not u.remaining}
         alive = {self.alliances[s] for s in bases}
-        if self.options.layout == "ffa":
+        if self.options.layout in ("ffa", "eight", "pairs"):
             for s, team in enumerate(self.teams):
-                if s in bases or s in self.eliminated:
+                if self.alliances[s] in alive or s in self.eliminated:
                     continue
                 self.eliminated.append(s)
-                team.drone = team.flight = None
-                if self.market["owner"] == s:
+                team.drone = team.flight = team.ship = None
+                if self.market["owner"] == self.alliances[s]:
                     self.market["owner"] = None
                 for obj in self.own(s):
                     self.remove(obj)
@@ -322,14 +342,14 @@ class Game:
         if self.options.mode != "play" or self.result or 0 in self.eliminated:
             raise Refused("Сейчас нельзя сдаться")
         # FFA still has independent rivals; do not crown a random opponent on exit.
-        self.result = dict(winner=-2 if self.options.layout == "ffa" else 1, reason="Игрок сдался")
+        self.result = dict(winner=-2 if self.options.layout in ("ffa", "eight", "pairs") else 1, reason="Игрок сдался")
         self.notice(-1, self.result["reason"])
 
     def dump(self):
         """Versioned JSON, never pickle. Derived geometry/visibility are rebuilt."""
         state = vars(self).copy()
         for key in ("board", "geo", "blocks", "eyes", "handled", "actors", "resources",
-                    "_source_mask", "_visible_nodes"):
+                    "_source_mask", "_visible_nodes", "sea", "ridges", "tower_masks"):
             state.pop(key)
         state.update(
             version=VERSION,
@@ -348,7 +368,7 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", "local-3", "local-4", VERSION):
+        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None

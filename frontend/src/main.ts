@@ -2,8 +2,8 @@ import "./style.css";
 import { menu, game, help } from "./layout";
 import { audio } from "./audio";
 import { icon } from "./icons";
-import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, updateRecruit } from "./match-ui";
-import { alerts, coord, eligible, facility, inPlaza, landing, postPanel } from "./frontier";
+import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, teamMode, updateRecruit } from "./match-ui";
+import { alerts, coord, eligible, facility, inPlaza, landing, modern, postPanel, products, research, shipping } from "./frontier";
 import { Battlefield } from "./scene";
 import type {
   Building,
@@ -53,7 +53,10 @@ const clock = (s: number) =>
   Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
 const basic: Building[] = ["hq", "depot", "house", "factory", "lab"];
 const advanced: Building[] = ["academy", "well", "station", "airfield", "silo"];
-const builds = [...basic, ...advanced];
+const modernBasic: Building[] = ["hq", "depot", "factory", "yard", "tower"];
+const modernAdvanced: Building[] = [...advanced, "lab", "barracks", "port"];
+const needsYard = new Set<Product>(["academy", "lab", "station", "airfield", "silo", "well", "barracks"]);
+const builds = [...new Set([...basic, ...advanced, ...modernBasic, ...modernAdvanced])];
 const passengers = new Set<number>();
 let development = false, postOpen = false;
 const mobile = (e: Entity) =>
@@ -64,8 +67,10 @@ const queues: Record<string, Product[]> = {
   lab: ["armor", "power", "tools"],
   academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2"],
   silo: ["basic", "pulse", "sun"],
+  yard: ["gemcraft", "goldcraft"],
+  port: ["ship"],
 };
-const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2"]);
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft"]);
 const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
 const materials: Resource[] = ["ore", "crystal", "wood", "gold", "oil"];
 const available = (s: State) => materials.slice(0, s.generator >= 3 ? 5 : s.generator >= 2 ? 4 : 2);
@@ -133,7 +138,8 @@ function send(request: Request, pos?: Point) {
       say("Нет подтверждения от сервера. Проверьте состояние перед повтором.");
     }, 6000),
   });
-  ws.send(JSON.stringify({ ...request, id }));
+  const compact = ["start", "load", "resume"].includes(request.type);
+  ws.send(JSON.stringify({ ...request, id, ...(compact ? { compact } : {}) }));
   return true;
 }
 function status() {
@@ -240,6 +246,17 @@ function showMenu() {
   status();
 }
 function showState(s: State) {
+  // Large spectator maps only. A new match or socket starts with a full frame.
+  if (s.delta) {
+    if (!state || s.match !== state.match) return;
+    const updated = new Set(s.removed);
+    for (const e of s.entities) if (e.side < 0) updated.add(e.id);
+    for (const e of state.entities) if (e.side < 0 && !updated.has(e.id)) s.entities.push(e);
+    s.sea = state.sea;
+    s.walls = state.walls;
+    s.fog = state.fog;
+    s.biomes = state.biomes;
+  }
   const fresh = state?.match !== s.match || !E("battle"),
     result = s.result && (fresh || !state?.result);
   state = s;
@@ -329,10 +346,10 @@ function aiLog() {
 function resultDialog() {
   if (!state?.result) return;
   const s = state, { winner, reason } = s.result!;
-  const won = winner === s.alliances[0] && (s.options.layout === "teams" || !s.eliminated.includes(0));
+  const won = winner === s.alliances[0] && (teamMode(s.options.layout) || !s.eliminated.includes(0));
   const title = winner === -1 ? "Ничья" : winner === -2 ? "Поражение: вы сдались"
     : s.options.mode === "play" ? (won ? "Победа" : "Поражение")
-    : s.options.layout === "teams" ? "Победа команды " + (winner + 1)
+    : teamMode(s.options.layout) ? "Победа команды " + (winner + 1)
     : "Победа: " + esc(s.teams.find((_, i) => s.alliances[i] === winner)?.name);
   open(
     "result",
@@ -368,17 +385,25 @@ function issue(action: Order, ids: number[], extra: Partial<Command> = {}) {
 }
 function label(k: Entity["kind"] | Product) {
   return k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil"
-    ? names[k] : esc(rules?.products[k]?.label ?? k);
+    ? names[k] : esc(products(state,rules)?.[k]?.label ?? k);
 }
 function productButton(k: Product, e: Entity) {
-  const p = rules.products[k];
+  const p = products(state,rules)[k];
   if (!p || !state || (state.generator < 2 && (p.gold || p.wood))) return "";
   const b = builds.includes(k as Building), u = isUpgrade(k), t = state.teams[0];
   if (!t) return "";
   const missing = materials.find(r => t[r] < p[r]);
   const charge = k in rules.charges;
   const need = k === "well" ? "drilling" : charge ? rules.charges[k as Charge] : u ? rules.tech[k] : null;
+  if (k === "port" && !state.sea?.length) return "";
+  const latest = modern(state);
+  const missingResearch = latest && (p.gold && !t.upgrades.includes("goldcraft") ? "goldcraft"
+    : p.crystal && !t.upgrades.includes("gemcraft") ? "gemcraft" : null);
+  const yard = state.entities.some(i => i.side === 0 && i.kind === "yard" && i.progress >= 1);
   const reason = e.progress < 1 ? "Стройка"
+    : latest && (rules.yardRequired?.includes(k) ?? needsYard.has(k)) && !yard ? "Постройте строительный двор"
+    : missingResearch ? "Сначала: " + label(missingResearch)
+    : k === "ship" && (e.shipReady || t.ship?.port === e.id || e.queue.length) ? "Судно уже заказано"
     : need && !t.upgrades.includes(need) ? "Нужно: " + label(need)
     : charge && e.queue.length ? "Идёт подготовка"
     : u && (t.upgrades.includes(k) ||
@@ -386,7 +411,7 @@ function productButton(k: Product, e: Entity) {
       ? t.upgrades.includes(k) ? "Изучено" : "В очереди"
     : missing ? `${names[missing]}: ещё ${p[missing] - t[missing]}`
     : !b && e.queue.length >= rules.maxQueue ? "Очередь заполнена"
-    : p.pop > 0 && t.pop + p.pop > t.cap ? "Нужно жильё" : "";
+    : p.pop > 0 && t.pop + p.pop > t.cap ? latest ? "Нет мест в армии" : "Нужно жильё" : "";
   const price = materials.filter(r => p[r]).map(r => stock(r,p[r])).join(" ");
   const seconds = b && t.upgrades.includes("carpentry") ? p.seconds / 2 : p.seconds;
   return `<button data-product="${k}" title="${label(k)} · ${esc(p.description)}${reason ? " · " + reason : ""}"
@@ -399,17 +424,23 @@ function tradeButtons(s: State) {
   return (["wood", "gold"] as const).map(k => {
     const [cost, receive, amount] = rules.barter[k];
     const short = cost - s.teams[0]![k];
-    return `<button data-trade="${k}" ${short>0?"disabled":""} title="Обменять ${names[k]} на ${names[receive]}">
+    const tech = modern(s) ? [research(k), research(receive)].find(need => need && !s.teams[0]!.upgrades.includes(need)) : null;
+    const why = tech ? "Сначала: " + label(tech) : short > 0 ? names[k] + ": ещё " + short : "";
+    return `<button data-trade="${k}" ${why?"disabled":""} title="Обменять ${names[k]} на ${names[receive]}">
       <b>${icon("trade")} Обмен</b><small>${stock(k,cost,true)} → ${stock(receive,amount,true)}</small>
-      ${short>0?`<small class="reason">${names[k]}: ещё ${short}</small>`:""}</button>`;
+      ${why?`<small class="reason">${why}</small>`:""}</button>`;
   }).join("");
 }
 function wallet(t:Team, i:number, s:State) {
   const watch = spectator(s);
   const items = available(s).map((k,j) => `<span class="wallet-item ${k}" title="${names[k]} · За минуту: +${t.income[j]}">
     ${icon(k,watch ? 15:20)} <span>${watch ? "" : `<small>${names[k]}</small>`}<b>${t[k]}</b>${watch ? "" : `<small class="rate">+${t.income[j]}/м</small>`}</span></span>`);
+  const reserved = t.reserved ?? 0, free = Math.max(0, t.cap - t.pop);
+  const army = modern(s)
+    ? `<span class="army-limit" title="Бойцы: ${t.pop-reserved}. В очередях: ${reserved}. Свободно: ${free} из ${t.cap}.">${icon("people")} ${watch ? t.pop + "/" + t.cap : "Армия " + (t.pop-reserved) + " · в очереди " + reserved + " · свободно " + free}</span>`
+    : `<span title="Население: занято / доступно">${icon("people")} ${t.pop}/${t.cap}</span>`;
   return `<div class="team-stat">${watch ? `<b class="side${i}">${i+1} · ${esc(t.name)}</b>` : ""}
-      ${items.join("")}<span title="Население: занято / доступно">${icon("people")} ${t.pop}/${t.cap}</span>
+      ${items.join("")}${army}
       ${canControl(s) && i === 0 ? `<button data-ui="idle" title="Выбрать свободного рабочего · I">${icon("worker")} Свободно: ${t.idle.length} <kbd>I</kbd></button>` : ""}</div>`;
 }
 function resourceDetails(e: Entity, s:State) {
@@ -420,13 +451,15 @@ function resourceDetails(e: Entity, s:State) {
   const usage = {
     oil: "Конечная залежь. Нефть нужна для рейсов, разведки и подготовки зарядов.",
     wood: `Плотники в штабе или обмен на железо. Рост от ${s.regrowSeconds} с рядом с двумя ${cactus ? "кактусами" : "деревьями"}.`,
-    gold: "Повозки в штабе или обмен на кристаллы на складе.",
-    ore: "Для строительства, найма и ремонта.",
-    crystal: "Для мастерской, найма и улучшений.",
+    gold: modern(s) ? "Для титанов, казарм и поздних исследований." : "Повозки в штабе или обмен на кристаллы на складе.",
+    ore: modern(s) ? "Для строительства, найма и исследований." : "Для строительства, найма и ремонта.",
+    crystal: modern(s) ? "Для стрелков, технологий и продвинутых зданий." : "Для мастерской, найма и улучшений.",
   }[k];
+  const tech = research(k);
+  const lock = modern(s) && canControl(s) && tech && !s.teams[0]?.upgrades.includes(tech);
   return `<h3 class="${k}">${icon(k,20)} ${k === "wood" ? cactus ? "Кактус" : "Дерево" : label(e.kind)}</h3>
     <div>${known ? amount : "Последние данные · " + amount}</div>
-    <progress max="${e.maxHp}" value="${e.hp}"></progress><small>${usage}</small>`;
+    <progress max="${e.maxHp}" value="${e.hp}"></progress><small>${lock && tech ? "Добыча закрыта. Сначала изучите: " + label(tech) + "." : modern(s) && k === "wood" ? "Стройка, ремонт зданий, исследования и торговля." : usage}</small>`;
 }
 function render() {
   if (!state || !E("economy")) return;
@@ -434,6 +467,7 @@ function render() {
   html("post", postPanel(s, rules, postOpen, canControl(s)));
   html("alerts", alerts(s, rules, canControl(s)));
   E("economy").classList.toggle("economy-wide", s.teams.length > 2 && spectator(s));
+  E("economy").classList.toggle("economy-eight", s.teams.length === 8 && spectator(s));
   html("economy", s.teams.map((t, i) => t && (i === 0 || spectator(s)) ? wallet(t,i,s) : "").join(""));
   html("pause", s.paused ? icon("play") + " Продолжить" : icon("pause") + " Пауза");
   E("truce").hidden = !truce(s) || !!s.result;
@@ -454,7 +488,7 @@ function render() {
         ? `Размещение: ${label(build)}. ЛКМ подтвердить · Esc отменить`
         : order === "drone" ? "Обзор: ЛКМ или ПКМ по карте · Esc отменить"
         : order === "activate" ? `ЛКМ или ПКМ по видимой области · Дальность ${s.teams[0]?.radius} кл. · Esc отменить`
-        : order === "transport" ? "Высадка: ЛКМ или ПКМ по зелёной метке · Esc отменить"
+        : order === "transport" || order === "sail" ? "Высадка: ЛКМ или ПКМ по зелёной метке · Esc отменить"
         : order
           ? `Укажите цель: ${order === "advance" ? "движение с атакой" : order === "patrol" ? "патруль" : "точка сбора"} · Esc отменить`
           : s.options.mode === "play" && s.eliminated.includes(0)
@@ -479,7 +513,7 @@ function render() {
           (i) => mobile(i) && i.kind !== "worker",
         ).length;
         const p = profileFor(s.options, side);
-        return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${side+1} · ${esc(team?.name)}</b>${s.options.layout === "teams" ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
+        return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${side+1} · ${esc(team?.name)}</b>${teamMode(s.options.layout) ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
       })
       .join("");
     html(
@@ -519,28 +553,30 @@ function render() {
       ${waiting ? '<small class="reason">Перемирие до 2:00</small>' : ""}</button>`;
   };
   if (spectator(s)) return;
-  if (o?.kind === "airfield") {
+  if (o?.kind === "airfield" || o?.kind === "port") {
     const nearby = eligible(s, rules, o);
     for (const id of passengers) if (!nearby.some(u => u.id === id)) {
       passengers.delete(id);
       // Do not silently dispatch a different group if somebody walked away.
-      if (order === "transport") {
+      if (order === "transport" || order === "sail") {
         disarm();
-        say("Пассажир отошёл от аэродрома. Проверьте состав рейса.");
+        say("Пассажир отошёл. Проверьте состав рейса.");
       }
     }
   }
   const inspectSource = e?.side === -1 && s.fog[cell(e.pos)] === "2";
   const idle = s.teams[0]?.idle.length;
+  const tech = e && research(e.kind);
+  const locked = modern(s) && tech && !s.teams[0]?.upgrades.includes(tech);
   const empty = inspectSource
-    ? `<button data-gather="${e.id}" ${idle && e.hp ? "" : "disabled"}>${icon("worker")} Отправить рабочего
-       ${!e.hp ? '<small>Запас исчерпан</small>' : idle ? "" : "<small>Нет свободных рабочих</small>"}</button>`
+    ? `<button data-gather="${e.id}" ${idle && e.hp && !locked ? "" : "disabled"}>${icon("worker")} Отправить рабочего
+       ${locked && tech ? `<small>Сначала: ${label(tech)}</small>` : !e.hp ? '<small>Запас исчерпан</small>' : idle ? "" : "<small>Нет свободных рабочих</small>"}</button>`
     : `<button data-ui="idle" title="Следующий свободный рабочий">${icon("worker")} Выбрать рабочего <kbd>I</kbd></button>`;
   html("orders", o ? units ? [
       ...(own.some(i => mobile(i) && i.kind!=="worker" && i.kind!=="medic") ? [b("advance","С атакой","F")] : []),
       b("patrol","Патруль","P"), b("stop","Стоп","Q"), b("hold","Удерживать","H"),
-      ...(worker && s.generator >= 3 ? [`<button data-ui="projects" class="projects">${icon(development?"house":"academy")} ${development?"Базовые здания":"Развитие"}<small>${development?"← Назад":"Нефть и вылеты →"}</small></button>`] : []),
-      ...(worker ? (development ? advanced : basic).map(k => productButton(k,worker)) : []),
+      ...(worker && s.generator >= 3 ? [`<button data-ui="projects" class="projects">${icon(development?"house":"academy")} ${development?"Базовые здания":"Развитие"}<small>${development?"← Назад":"Технологии и транспорт →"}</small></button>`] : []),
+      ...(worker ? (modern(s) ? development ? modernAdvanced : modernBasic : development ? advanced : basic).map(k => productButton(k,worker)) : []),
     ].join("") : own.length === 1 ? o.progress < 1
       ? `<button data-cancel="" title="Возврат ${Math.round(rules.refund * 100)}%">Отменить стройку</button>`
       : o.offline || o.charge ? facility(s,rules,o,s.teams[0]!,passengers)
@@ -567,6 +603,7 @@ function canBuild(p: Point) {
   const goal = cell(p);
   if (
     state.fog[goal] !== "2" ||
+    (build === "port" && !adjacent(goal).some(q => state!.sea?.includes(q))) ||
     inPlaza(state, p, rules) || state.walls.includes(goal) || state.bridges.includes(goal) ||
     state.entities.some((e) => cell(e.pos) === goal)
   )
@@ -597,6 +634,7 @@ function describeCell(p:Point) {
   if(state.bridges.includes(i))return "Переправа";
   if(state.river.includes(i))return "Река";
   if(state.lakes.includes(i))return "Озеро";
+  if(state.sea?.includes(i))return "Море";
   return state.walls.includes(i) ? "Скала" : ({s:"Пустыня", f:"Лес", e:"Опушка"} as Record<string,string>)[state.biomes[i]] ?? "";
 }
 function bindField() {
@@ -608,7 +646,7 @@ function bindField() {
   // Standard RTS right-click and the prompted left-click confirm the same order.
   // Never silently cancel it or pick a different group of moving passengers.
   function confirmAbility(pos: Point): boolean {
-    if (order !== "drone" && order !== "transport" && order !== "activate") return false;
+    if (order !== "drone" && order !== "transport" && order !== "sail" && order !== "activate") return false;
     const source = owned()[0], team = state?.teams[0];
     if (!source || !state || !team) {
       disarm();
@@ -616,10 +654,16 @@ function bindField() {
       return true;
     }
     const fog = state.fog[cell(pos)];
-    if (order === "transport" && !landing(state, pos, passengers.size)) {
-      say(!passengers.size ? "Выберите пассажиров у аэродрома."
+    const marine = order === "sail", transport = marine || order === "transport";
+    if (order === "transport" && team.heliRadius &&
+        Math.hypot(source.pos[0]-pos[0],source.pos[1]-pos[1]) > team.heliRadius) {
+      say(`Дальность вертолёта: ${team.heliRadius} кл. от аэродрома.`);
+      return true;
+    }
+    if (transport && !landing(state, pos, passengers.size, marine)) {
+      say(!passengers.size ? "Выберите пассажиров."
         : fog === "0" ? "Сначала разведайте место высадки."
-        : "Нет места для группы. Выберите свободную сушу.");
+        : marine ? "Для высадки нужен свободный берег." : "Нет места для группы. Выберите свободную сушу.");
       return true;
     }
     if (order === "activate") {
@@ -629,7 +673,7 @@ function bindField() {
         return true;
       }
     }
-    issue(order, [source.id, ...(order === "transport" ? passengers : [])], {at:pos});
+    issue(order, [source.id, ...(transport ? passengers : [])], {at:pos});
     passengers.clear();
     disarm();
     render();
@@ -657,8 +701,13 @@ function bindField() {
       : "";
     if (build && scene)
       scene.preview(build, pick?.pos ?? null, !!pick && canBuild(pick.pos));
-    if (scene && state && order === "transport")
-      scene.preview("airfield", pick?.pos ?? null, !!pick && landing(state,pick.pos,passengers.size));
+    if (scene && state && (order === "transport" || order === "sail")) {
+      const source = owned()[0], radius = state.teams[0]?.heliRadius;
+      const inReach = pick && (!source || order === "sail" || !radius ||
+        Math.hypot(source.pos[0]-pick.pos[0],source.pos[1]-pick.pos[1]) <= radius);
+      scene.preview(order === "sail" ? "port" : "airfield", pick?.pos ?? null,
+        !!inReach && !!pick && landing(state,pick.pos,passengers.size,order === "sail"));
+    }
     if (!drag || order) return;
     const rect = field.getBoundingClientRect();
     const [x, y] = drag;
@@ -770,7 +819,7 @@ function bindField() {
   canvas.addEventListener("pointerleave", () => {
     E("cursorCell").textContent = "";
     edge = [0, 0];
-    if (build || order === "transport") scene?.preview(null, null, false);
+    if (build || order === "transport" || order === "sail") scene?.preview(null, null, false);
   });
   canvas.addEventListener("mousemove", (e) => {
     const r = field.getBoundingClientRect();
@@ -906,6 +955,7 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     for (const w of s.walls) miniTerrain[w] = 1;
     for (const w of s.river) miniTerrain[w] = 2;
     for (const w of s.lakes) miniTerrain[w] = 2;
+    for (const w of s.sea ?? []) miniTerrain[w] = 2;
     for (const w of s.bridges) miniTerrain[w] = 3;
     miniFog = "";
   }
@@ -929,6 +979,10 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     const dot = e.kind === "hq" ? 6 : e.side < 0 ? (e.kind==="wood" ? 1:1.55) : mobile(e) ? 2 : 3;
     c.fillRect((e.pos[0] + .5) * scale - dot / 2, (e.pos[1] + .5) * scale - dot / 2, dot, dot);
   }
+  for (const pos of s.otherShips ?? []) {
+    const [x,y] = coord(s,pos);
+    c.fillStyle = "#ffb87c"; c.fillRect((x+.5)*scale-2,(y+.5)*scale-1,4,2);
+  }
   if (s.post) {
     const [x,y] = coord(s,s.post.pos);
     c.save();
@@ -938,11 +992,11 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     c.fillStyle="#fff6ac"; c.fillRect(-2,-2,4,4);
     c.restore();
   }
-  if (order === "activate" && s.teams[0]) {
+  if ((order === "activate" || order === "transport") && s.teams[0]) {
     const site = owned()[0];
     if (site) {
       c.beginPath();
-      c.arc((site.pos[0]+.5)*scale, (site.pos[1]+.5)*scale, s.teams[0].radius*scale, 0, Math.PI*2);
+      c.arc((site.pos[0]+.5)*scale, (site.pos[1]+.5)*scale, (order === "transport" ? s.teams[0].heliRadius ?? 0 : s.teams[0].radius)*scale, 0, Math.PI*2);
       c.strokeStyle = "#ffde68";
       c.stroke();
     }
@@ -1099,20 +1153,22 @@ document.addEventListener("click", (e) => {
   if (state && (d.exchange || d.ui === "recall" || d.ui === "hire")) {
     const home = state.entities.find(u => u.kind === "hq" && u.side === 0);
     if (home) {
-      if (d.exchange === "ore" || d.exchange === "gold") issue("exchange",[home.id],{product:d.exchange});
+      if (d.exchange === "ore" || d.exchange === "gold" || d.exchange === "crystal") issue("exchange",[home.id],{product:d.exchange});
       else if (d.ui === "recall") issue("recall",[home.id]);
       else if (d.ui === "hire") issue("hire",[home.id]);
     }
   }
   if (d.passenger) {
     const id = Number(d.passenger);
-    if (!passengers.delete(id) && passengers.size < rules.air.seats) passengers.add(id);
+    if (!passengers.delete(id) && passengers.size < (owned()[0]?.kind === "port" ? shipping(rules).seats : rules.air.seats)) passengers.add(id);
     render();
   }
   if (d.ability) {
     disarm();
     order = d.ability as Order;
     if (order === "activate") scene?.boundary(owned()[0]?.pos ?? null);
+    if (order === "transport" && state?.teams[0]?.heliRadius)
+      scene?.boundary(owned()[0]?.pos ?? null, [state.teams[0].heliRadius]);
     render();
   }
   if (d.order) arm(d.order as Order);

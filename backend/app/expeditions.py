@@ -1,6 +1,6 @@
 """Abstract RTS abilities. Timed board effects, no physical flight model."""
 
-from .balance import AIR, AREAS, PRODUCTS
+from .balance import AIR, AREAS, PRODUCTS, HELI_RADIUS
 from .grid import bit
 from .model import Entity
 
@@ -27,6 +27,10 @@ def fly(game, side, group, action, dest, require):
         team.drone = dict(origin=building.pos, pos=dest, start=game.tick, end=end)
         message = "Разведка начата"
     else:
+        if team.modern:
+            radius = HELI_RADIUS[game.board.size]
+            require(game.geo.square_distance(building.pos, dest) <= radius ** 2,
+                    f"Вне радиуса вертолёта: выберите точку до {radius} кл. от аэродрома")
         require(not team.flight, "Верните пассажиров предыдущего рейса")
         require(0 < len(passengers) <= AIR["seats"], "Выберите от одного до трёх пассажиров")
         require(all(u.unit and game.geo.dist(u.pos, building.pos) <= AIR["pickup"] for u in passengers),
