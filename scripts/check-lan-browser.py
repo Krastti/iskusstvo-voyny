@@ -45,7 +45,7 @@ class Player:
         self.page.locator("#battle").wait_for()
         self.wait(lambda s: s["tick"] > 0 and s["lan"]["side"] == side)
         s = self.state
-        assert s["size"] == (80 if count == 2 else 128 if count == 4 else 256)
+        assert s["size"] == (80 if count == 2 else 128 if count == 4 else 196)
         assert s["teams"][side] and sum(bool(t) for t in s["teams"]) == 1
         if side:
             assert "seed" not in s["options"] and "attempt" not in s

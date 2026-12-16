@@ -1,11 +1,11 @@
 // Wire protocol for /api/ws. Coordinates are integer cell centres, north = y↓0.
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
-export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter";
+export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter" | "warden" | "specter";
 export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform" | "mine";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination" | "mining" | "district1" | "district2";
-export type Charge = "basic" | "pulse" | "sun";
-export type Product = Unit | Building | Upgrade | Charge | "ship";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination" | "mining" | "district1" | "district2" | "synthesis";
+export type Charge = "basic" | "pulse" | "sun" | "fusion";
+export type Product = Unit | Building | Upgrade | Charge | "ship" | "archive";
 export type Kind = Unit | Building | Resource;
 export type MapName = "valley" | "islands" | "ridge" | "frontier";
 export type Profile = "spark" | "bastion" | "kite" | "forge" | "reactor" | "cedar" | "granite" | "amber" | "echo" | "swift";
@@ -142,6 +142,9 @@ export interface Team {
   buildRadius: number;
   marks: {pos:number; end:number; radius:number}[];
   sunPrice: Price;
+  fusionPrice: Price;
+  canSelfStudy: boolean;
+  labJob: { product: "warden" | "specter" | "synthesis"; end: number } | null;
   sunReserved: boolean;
   sunUses: number;
   upkeep: number;
@@ -187,6 +190,11 @@ export interface Notice {
   cue?: "foundation" | "complete";
   pos?: Point;
 }
+export interface Post {
+  pos: number; radius: number; visible: boolean; ours: boolean;
+  owner?: number | null; claim?: number | null; held?: number;
+  room?: boolean; contested?: boolean; staffed?: boolean; ready?: number; hireReady?: number;
+}
 export interface State {
   lan?: { side: number; players: Record<number, string>; offline: number[]; sameTerrain?: boolean };
   delta?: boolean; removed?: number[];
@@ -201,11 +209,11 @@ export interface State {
   size: number;
   homes: Point[]; // [-1,-1] for unseen starts; never use starts to infer control.
   remembered: {pos: number; side: number}[];
-  flashes: {kind:"melee" | "ranged" | "heal" | "support" | "fall"; pos:number; from?:number; side:number; tick:number}[];
+  flashes: {kind:"melee" | "ranged" | "heal" | "support" | "fall" | Charge; pos:number; from?:number; side:number; tick:number}[];
   alliances: number[];
   eliminated: number[];
   generator: number;
-  geography: "" | "valley" | "divide" | "delta" | "archipelago";
+  geography: "" | "valley" | "divide" | "delta" | "archipelago" | "lakes";
   transposed: boolean;
   terrainRevision: number;
   worldEvent: null | {
@@ -214,11 +222,11 @@ export interface State {
   };
   attempt?: number; // also private in an unfinished LAN match
   biomes: string;
-  post: null | {
-    pos: number; radius:number; visible: boolean; ours: boolean;
-    owner?: number | null; claim?: number | null; held?: number;
-    room?: boolean; contested?: boolean; staffed?: boolean; ready?: number; hireReady?: number;
-  };
+  forest?: number[];
+  wildlife?: {id:number; kind:"hen" | "pig" | "wolf" | "bear"; pos:number}[];
+  post: Post | null;
+  posts: Post[];
+  laboratory: Post | null;
   passes: number[];
   sea?: number[];
   otherShips?: number[];

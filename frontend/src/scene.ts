@@ -3,6 +3,7 @@ import { airframes } from "./flights";
 import { shipPose } from "./ships";
 import { actions } from "./action-art";
 import { activeBases, attackPose, clockTick, requiresMark } from "./board";
+import { canopy, meadow, Wildlife, type Paint } from "./nature";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
 import type { Building, Entity, Kind, Point, Resource, State } from "./types";
@@ -73,6 +74,16 @@ const art: Record<Kind, Part[]> = {
   shooter: [[0,.22,0,.33,.41,.31],[0,.51,0,.28,.18,.28,1],[0,.61,0,.53,.065,.51,2],
             [0,.68,0,.29,.12,.31],[.19,.33,.05,.10,.10,.61,2],[.19,.33,.39,.11,.13,.12,3],
             [0,.32,-.18,.27,.25,.12,3]],
+  warden: [[0,.32,0,.55,.44,.47],[0,.58,-.06,.36,.25,.35,2],[0,.63,-.07,.40,.10,.39],
+    [0,.71,-.07,.12,.17,.22,4],[0,.55,-.24,.24,.055,.06,22],
+    ...[-1,1].flatMap((i):Part[]=>[[i*.30,.47,0,.23,.27,.54,2],[i*.31,.57,0,.24,.11,.52],
+      [i*.31,.64,0,.13,.051,.37,4],[i*.17,.12,0,.24,.21,.45,2]]),
+    [-.16,.33,-.28,.45,.50,.10],[-.16,.33,-.35,.105,.36,.05,1],[-.16,.33,-.35,.28,.089,.045,1]],
+  specter: [[0,.33,.06,.33,.48,.30],[0,.48,-.05,.29,.26,.27,2],[0,.57,-.03,.33,.12,.31],
+    [0,.48,-.19,.25,.057,.032,22],[0,.36,-.13,.37,.09,.16,4],
+    ...[-1,1].flatMap((i):Part[]=>[[i*.19,.22,.11,.10,.30,.34,2,0,i*.28],
+      [i*.13,.09,-.02,.089,.16,.19,2],[i*.22,.38,.015,.11,.09,.22]]),
+    [0,.29,.23,.18,.22,.17,4],[0,.19,.33,.11,.14,.12,22]],
   heavy: [[0,.20,0,.49,.25,.49],[-.24,.14,0,.17,.19,.57,2],[.24,.14,0,.17,.19,.57,2],[0,.39,0,.36,.24,.36],[0,.54,0,.21,.08,.21,1]],
   // Iron has silvery, flat seams; gold has warm faceted inclusions.
   ore: [[0,.105,0,.91,.20,.83,2],[-.18,.27,.12,.43,.30,.56,5],[.21,.34,-.13,.37,.45,.46,6],
@@ -85,8 +96,16 @@ const art: Record<Kind, Part[]> = {
   wood: [[0,.24,0,.18,.48,.18,9],[0,.44,0,.79,.27,.79,13],[0,.66,0,.65,.25,.65,14],
          [0,.87,0,.48,.24,.48,15],[0,1.05,0,.30,.17,.30,16],[0,1.18,0,.15,.13,.15,16]],
 };
+// Only resource trees have a sunny ribbon and a lime crown. Keep the
+// stripe above the lowest bough, visible from both camera-facing sides.
+const snowFir:Part[] = [[0,.24,0,.19,.48,.19,9],[0,.43,0,.79,.24,.79,27],
+  [0,.55,0,.72,.084,.72,28],[0,.68,0,.56,.27,.56,27],[0,.81,0,.53,.09,.53,28],
+  [0,.94,0,.34,.23,.34,27],[0,1.08,0,.26,.14,.26,29],[0,1.19,0,.13,.10,.13,29]];
+const timberBand:Part[] = [[0,.27,0,.257,.117,.257,26],[.18,.68,.282,.12,.21,.135,26]];
+const farSnow:Part[] = [[0,.38,0,.78,.69,.78,27],[0,.88,0,.48,.41,.48,29]];
 const broadleaf:Part[] = [[0,.25,0,.19,.50,.19,9],[0,.45,0,.68,.27,.66,17],
     [-.15,.66,.07,.63,.36,.64,18],[.16,.65,-.08,.55,.45,.52,19],[.03,.86,.06,.56,.25,.53,20]];
+const timber = [art.wood, broadleaf, snowFir].map(parts=>[...parts,...timberBand]);
 const cactus:Part[] = [[0,.45,0,.19,.89,.21,23],[0,.92,0,.14,.09,.16,24],
   [-.17,.37,0,.34,.14,.13,23],[-.32,.52,0,.14,.39,.14,24],[.14,.55,.02,.28,.15,.15,23],
   [.26,.63,.02,.13,.29,.13,24],[-.32,.75,0,.1,.08,.1,25]];
@@ -110,7 +129,9 @@ const START_SCALE=7.8;
 const rockPalette = [0x829694,0x566663,0x364b48,0xffce62,0xc0a1ff,
   0x607a8d,0x7796a7,0xd3f5ff,0x945fc4,0x765034,0x9b6b3f,0xffbf22,0xfff1a9,
   0x173f36,0x22624b,0x338455,0x68ad60,0x375837,0x699e40,0x537c34,0xa0bf50,
-  0x141627,0x68e9ff,0x23795c,0x68ad69,0xf57876];
+  0x141627,0x68e9ff,0x23795c,0x68ad69,0xf57876,
+  0xffc745,0x449a77,0xc3e6ee,0xf8ffff];
+const CANOPY_CAP=16384;
 
 type Track = { e: Entity; from:Point; start:number; duration:number; at:Point; yaw:number; first:number[]; indicator:number[]; };
 export class Battlefield {
@@ -135,6 +156,10 @@ export class Battlefield {
   private tracks = new Map<number,Track>();
   private selected = new Set<number>();
   private walls = new Set<number>();
+  private forest = new Set<number>();
+  private frosty = new Uint8Array(64*64);
+  private wildlife = new Wildlife();
+  private leaves: Batch;
   private wet = new Uint8Array(64*64); // 1 river, 2 lake, 3 bridge, 4 sea, 0 dry
   private shore = new Uint8Array(64*64); // dry banks and near-shore shallows
   private flow = {value:0};
@@ -159,7 +184,6 @@ export class Battlefield {
   private motion:Batch;
   private lastTickAt=0;
   private movingSky=false;
-  private bursts:{pos:number; tick:number; color:number}[]=[];
   private pieces:Batch[];
   private pads:Batch;
   private indicators:Batch;
@@ -250,6 +274,7 @@ export class Battlefield {
     this.rocks=mesh(box,lit,8192);
     this.motion=mesh(box,flat,2048);
     this.cover=mesh(box,lit,4096);
+    this.leaves=mesh(box,lit,CANOPY_CAP);
     const cap=8192;
     this.pieces=[mesh(box,lit,cap),mesh(jewel,lit,cap),mesh(wedge,lit,cap)];
     // Tiny software-rendered shadows join the same face batches as the voxels.
@@ -310,6 +335,13 @@ export class Battlefield {
   private watershed(s:State) {
     const n=s.size;
     this.biomes=s.biomes;
+    this.forest=new Set(s.forest);
+    this.frosty=new Uint8Array(n*n);
+    for(let i=0;i<n*n;i++)if(s.biomes[i]==="n"){
+      for(const q of [i-n,i+n,i%n ? i-1:-1,(i+1)%n ? i+1:-1]) {
+        if(q>=0 && q<n*n && s.biomes[q]!=="n") this.frosty[q]=1;
+      }
+    }
     const event=s.worldEvent;
     this.ford=new Set(event?.kind==="ford" && event.phase==="active" ? event.tiles : []);
     this.passTiles=new Set(s.passes);
@@ -384,17 +416,21 @@ export class Battlefield {
           const sand = this.biomes[i]==="s", edge = this.biomes[i]==="e";
           t.setHex(sand ? 0xc98d52 : edge ? 0x93904e : this.walls.has(i) ? 0x746e60 : 0x416954);
           t.lerp(f.setHex(sand ? 0xf3cb84 : edge ? 0xc5ac69 : 0x86a659),limit(.31+biome*.125+roll*.14,0,1));
-          if(track||court) t.lerp(f.setHex(0xb7aa86),court?.55:.35);
+          const snow=this.biomes[i]==="n";
+          if(snow)t.setHex(0xc1dae8).lerp(f.setHex(0xf7fbf8),limit(.31+biome*.11+roll*.20,0,1));
+          else if(this.frosty[i] && !sand)t.lerp(f.setHex(0xacc7c2),.27+roll*.33);
+          if(track||court)t.lerp(f.setHex(snow?0x8ba7c4:0xb7aa86),court?.55:.35);
+          if(this.forest.has(i))t.setHex(snow?0x446a74:0x194e40).multiplyScalar(.8+roll*.25);
           if(court && (x+z)%2===0) t.multiplyScalar(1.11);
           if(axial && (court || plazaEdge)) t.lerp(f.setHex(0xc5c4a4),.25);
           if(plazaEdge && !axial) t.lerp(f.setHex(0x59645f),.27);
           if(this.passTiles.has(i)) t.setHex(0xe2bb81).multiplyScalar(.92+.13*roll);
           if(this.wet[i]){
-            const color = this.ford.has(i) ? 0x67b9ae : this.wet[i]===3 ? 0x905e39 : this.shore[i] ? 0x50b4ad
+            const color = this.ford.has(i) ? 0x67b9ae : this.wet[i]===3 ? 0x905e39 : this.frosty[i] ? 0x489cbd : this.shore[i] ? 0x50b4ad
               : this.wet[i]===1 ? 0x2488a7 : this.wet[i]===4 ? 0x1b628b : 0x30789b;
             t.setHex(color).multiplyScalar(.92+roll*.17);
           }else if(this.shore[i] && !this.walls.has(i)){
-            t.lerp(f.setHex(0xceb884),.60+roll*.32);
+            t.lerp(f.setHex(snow ? 0xb5e0ee : 0xceb884),.60+roll*.32);
           }
           if(v==="1") t.multiplyScalar(.47).lerp(f.setHex(0x263e50),.15);
         }
@@ -412,7 +448,13 @@ export class Battlefield {
     // Skip only details that project to 1–2 pixels. Preserve large bushes,
     // the whole bridge deck and every resource even on a low-resolution GPU.
     const detailed = this.pixelsPerTile() >= 18;
-    let rocks=0,cover=0;
+    let rocks=0,cover=0,leaves=0,light=1;
+    const trees:Paint=(x,y,z,w,h,d,c,yaw)=>{
+      if(leaves<CANOPY_CAP)this.draw(this.leaves,leaves++,x,y,z,w,h,d,t.setHex(c).multiplyScalar(light),yaw);
+    };
+    const tufts:Paint=(x,y,z,w,h,d,c,yaw)=>{
+      if(cover<4096)this.draw(this.cover,cover++,x,y,z,w,h,d,t.setHex(c).multiplyScalar(light),yaw);
+    };
     const modern=(this.state?.generator ?? 0)>=6, turned=this.state?.transposed;
     const occupied=new Set(this.state?.entities.filter(e=>e.side<0 || buildings.has(e.kind))
       .map(e=>e.pos[1]*n+e.pos[0]));
@@ -426,8 +468,9 @@ export class Battlefield {
         if(Math.abs(dx-dz)>edgeX||Math.abs(dx+dz)>edgeY)continue;
         const i=z*n+x,v=this.fog[i];
         if(!v || v==="0")continue;
-        const desert=this.biomes[i]==="s";
+        const desert=this.biomes[i]==="s",snow=this.biomes[i]==="n";
         const roll=hash(i+1+this.seed), dim=v==="1"?.49:1;
+        light=dim;
         if(this.wet[i]){
           this.waterInView=true;
           if(this.ford.has(i) && rocks+2<8192){
@@ -454,28 +497,43 @@ export class Battlefield {
               t.setHex(0xffcc79).multiplyScalar(dim);
               this.draw(this.rocks,rocks++,px,.44,pz,.15,.05,.15,t);
             }
+          } else if(this.frosty[i] && this.wet[i]!==3 && roll>.41 && detailed){
+            // Snowy banks have small broken floes. The deeper blue channel
+            // remains open water; only the wooden deck/ford denotes a crossing.
+            tufts(x-.16,.024,z+.11,.39,.057,.27,0xc6f3fd,.06);
+            if(roll>.67)tufts(x+.23,.012,z-.18,.20,.034,.15,0x9fe0f0,.27);
           } else if(detailed && roll>.68 && cover+2<4096) {
             t.setHex(this.shore[i]?0xb2e6c6:0x7dc7cf).multiplyScalar(dim);
             this.draw(this.cover,cover++,x-.1,.01,z+.15,.27+roll*.13,.02,.05,t,-.2);
             if(roll>.85)this.draw(this.cover,cover++,x+.18,.01,z-.03,.21,.02,.045,t,-.2);
           }
+        }else if(this.forest.has(i)){
+          canopy(trees,x,z,snow,roll,hash(i*79+this.seed),detailed);
         }else if(this.walls.has(i)){
           if(rocks+2>=8192)continue;
           // Lift the spine where neighbouring slopes meet, leave pass edges low.
-          const neighbors = [i-1,i+1,i-this.size,i+this.size].filter(p=>this.walls.has(p) && !this.wet[p]).length;
+          const neighbors = [i-1,i+1,i-this.size,i+this.size].filter(p=>this.walls.has(p) && !this.forest.has(p) && !this.wet[p]).length;
           const crest = this.passTiles.size > 0 && neighbors === 4;
           const h = this.passTiles.size ? .26+.17*neighbors+.35*roll+(crest?.36+.42*roll:0) : .31+.40*roll;
-          t.setHex(desert?0xa05b3a:0x65727a).multiplyScalar(dim);
+          t.setHex(desert?0xa05b3a:snow?0x536481:0x65727a).multiplyScalar(dim);
           this.draw(this.rocks,rocks++,x,h*.5,z,.98,h,.98,t);
           if(this.scale<23 && (crest || roll>.34)){
-            t.setHex(crest && roll>.36 ? (desert?0xffd49a:0xe6f4f3) : (desert?0xcf8853:0x9ca9aa)).multiplyScalar(dim);
+            t.setHex(snow ? 0xe7f4ff : crest && roll>.36 ? (desert?0xffd49a:0xe6f4f3) : (desert?0xcf8853:0x9ca9aa)).multiplyScalar(dim);
             this.draw(this.rocks,rocks++,x-.095,h+.09,z+.075,.79,.18+roll*.12,.72,t);
           }
-          // No ornamental trees: every tall tree the player sees is harvestable.
           if(detailed && cover+2<4096 && roll>.65){
             t.setHex(desert?0xe8a967:0xb7b5a2).multiplyScalar(dim);
             this.draw(this.cover,cover++,x+.25,h+.11,z-.25,.25,.23,.24,t);
             this.draw(this.cover,cover++,x+.32,h+.18,z-.05,.17,.13,.19,t);
+          }
+        }else if(snow && detailed && !occupied.has(i) && !this.passTiles.has(i)){
+          if(roll>.79){
+            tufts(x+.27,.046,z-.21,.25,.11,.21,0x8ea7b8);
+            tufts(x+.27,.109,z-.21,.25,.043,.19,0xf6ffff);
+          }else if(roll<.076){
+            tufts(x-.33,.11,z+.26,.12,.19,.12,0x667f80);
+            tufts(x-.33,.23,z+.26,.25,.18,.24,0x387070);
+            tufts(x-.33,.34,z+.26,.17,.105,.17,0xeafaff);
           }
         }else if(this.shore[i] && detailed && cover+4<4096){
           if(roll>.44){
@@ -502,7 +560,7 @@ export class Battlefield {
           this.draw(this.cover,cover++,a,h*.49,b,.35,h*.42,.35,t);
           t.setHex(roll>.72 ? 0x418266:0x43784a).multiplyScalar(dim);
           this.draw(this.cover,cover++,a,h*.81,b,.21,h*.43,.21,t);
-        }else if(this.scale<18 && (detailed ? roll>.66 : roll>.83 && roll<.91) && cover+4<4096){
+        }else if(!snow && !occupied.has(i) && this.scale<18 && (detailed ? roll>.66 : roll>.83 && roll<.91) && cover+4<4096){
           const {biome,track,court}=this.terrain(x,z);
           if(track||court)continue;
           // Low edge tufts stay below units and leave the centre of every cell open.
@@ -517,6 +575,10 @@ export class Battlefield {
               t.setHex(0xe4b879).multiplyScalar(dim);
               this.draw(this.cover,cover++,x+a*.47,.017,z+b*.42,.36,.025,.048,t,.3);
             }
+            continue;
+          }
+          if(detailed && roll>.925 && !this.passTiles.has(i)){
+            meadow(tufts,x+a*.81,z+b*.81,hash(i*37),hash(i*19+this.seed));
             continue;
           }
           if(roll>.83 && roll<.91){
@@ -539,20 +601,15 @@ export class Battlefield {
     this.groundDirty=false;
     this.upload(this.rocks,rocks);
     this.upload(this.cover,cover);
+    this.upload(this.leaves,leaves);
     this.dirty=true;
   }
   update(s:State):void {
     const now=performance.now();
     const changed=this.match!==s.match;
     const reshaped=changed || this.state?.terrainRevision!==s.terrainRevision;
-    if(changed || !this.state || s.tick<this.state.tick) this.bursts=[];
-    else if(!s.paused && !s.result) {
-      for(const effect of this.state.effects) {
-        if(effect.end>this.state.tick && effect.end<=s.tick && s.fog[effect.pos]==="2")
-          this.bursts.push({pos:effect.pos, tick:effect.end, color:this.tint(effect.kind)});
-      }
-    }
     if(changed || this.state?.tick !== s.tick || this.paused !== s.paused) this.lastTickAt=now;
+    this.wildlife.update(s,changed || !this.state || s.tick<this.state.tick);
     this.state=s;
     this.paused=s.paused;
     if(changed){
@@ -628,8 +685,10 @@ export class Battlefield {
         node ? (e.hp ? .68+.32*e.hp/e.maxHp:.14) : 1;
       const isCactus=e.kind==="wood" && this.biomes[z*this.size+x]==="s";
       const spread=e.kind==="wood" && !isCactus ? 1.11 : 1;
+      const pine=e.kind==="wood" && this.biomes[z*this.size+x]==="n";
       const parts = isCactus ? distant ? distantCactus : cactus
-        : isNode(e.kind) && distant ? farNodes[e.kind]
+        : pine && distant ? farSnow : isNode(e.kind) && distant ? farNodes[e.kind]
+        : e.kind==="wood" && (this.state?.generator ?? 0)>=7 ? timber[pine?2:roll>.58?1:0]
         : e.kind==="wood" && roll>.66 ? broadleaf : art[e.kind];
       const dim = node && this.fog[z*this.size+x]==="1";
       parts.forEach(([a,y,b,w,h,d,p=0,shape=0,angle=0],pi)=>{
@@ -740,10 +799,9 @@ export class Battlefield {
         block(x(mark.pos),.12,z(mark.pos),.78,.09,.78,0x75fff7);
       }
     }
-    const post=s.post;
-    if(post){
+    for(const post of s.posts ?? (s.post ? [s.post] : [])){
       const a=x(post.pos), b=z(post.pos);
-      const flag=post.contested ? 0xff825d : post.owner==null ? 0xffdb70 : palettes[post.owner][0];
+      const flag=!post.visible ? 0xffdb70 : post.contested ? 0xff825d : post.owner==null ? 0xffdb70 : palettes[post.owner][0];
       circle(post.pos,post.radius,flag);
       // A walk-through striped market awning. The open centre remains passable.
       for(const i of [-1,1]) for(const j of [-1,1])
@@ -761,7 +819,38 @@ export class Battlefield {
         block(a+k*.82,.46,b+.63,.32,.09,.39,0xffc168);
       }
     }
-    for(const zone of s.effects) circle(zone.pos,zone.radius,0xff654e);
+    const lab=s.laboratory;
+    if(lab){
+      const a=x(lab.pos), b=z(lab.pos);
+      const flag=!lab.visible ? 0xbb95ff : lab.contested ? 0xff825d : lab.owner==null ? 0xbb95ff : palettes[lab.owner][0];
+      circle(lab.pos,lab.radius,flag);
+      // Broken twin arches over an open plaza, vines on the short side,
+      // suspended violet glass and a white cross seen from either face.
+      block(a,.029,b,1.81,.062,1.81,0x374555);
+      block(a,.063,b,1.31,.048,1.31,0x506273);
+      for(const i of [-1,1]){
+        for(const j of [-1,1]){
+          const u=a+i*.67,v=b+j*.67, height=i===1 && j===1 ? .46 : 1.17;
+          block(u,.18,v,.39,.30,.39,0x243241);
+          block(u,height*.5+.2,v,.26,height,.26,0x78838d);
+          block(u,height+.18,v,.33,.105,.33,flag);
+          block(u,height+.28,v,.37,.12,.37,0x394659);
+        }
+        block(a,1.40,b+i*.68,1.55,.18,.26,0x404a68);
+        block(a+i*.66,1.40,b,.23,.18,1.45,0x404a68);
+        block(a+i*.63,.16,b,.15,.13,.73,0x638d54);
+      }
+      block(a,.87,b,.52,.57,.52,0x734bbb,.785);
+      block(a,.92,b,.44,.42,.44,0xd1bbff,.785);
+      block(a,1.52,b,.90,.17,.90,0xac86ec);
+      block(a,1.67,b,.78,.17,.78,0x6d4aaa);
+      block(a,1.91,b,.63,.14,.15,0xeeffff);
+      block(a,1.91,b,.15,.14,.63,0xeeffff);
+      block(a,1.99,b,.15,.45,.15,0xeeffff);
+      block(a+.68,.83,b+.68,.41,.09,.41,0x719649);
+      block(a+.79,.57,b+.84,.13,.43,.09,0x538153);
+    }
+    for(const zone of s.effects) circle(zone.pos,zone.radius,zone.kind==="fusion"?0xcc7dff:0xff654e);
     for(const id of this.selected) {
       const e=this.tracks.get(id)?.e;
       if(e?.kind!=="tower" || e.progress<1)continue;
@@ -789,7 +878,7 @@ export class Battlefield {
     this.repaint(performance.now(), true);
   }
   private tint(kind:string) {
-    return kind==="pulse" ? 0x7af9ff : kind==="sun" ? 0xffc539 : 0xff6d3e;
+    return kind==="fusion" ? 0xc870ff : kind==="pulse" ? 0x7af9ff : kind==="sun" ? 0xffc539 : 0xff6d3e;
   }
 
   private sky(now:number) {
@@ -797,11 +886,8 @@ export class Battlefield {
     if(!s)return;
     const tick=clockTick(s,now,this.lastTickAt);
     const frames=airframes(s,tick);
-    this.bursts=this.bursts.filter(b=>tick-b.tick<s.hz*.9);
     const ships = s.teams.flatMap((team,side)=>team?.ship ? [{side, ship:team.ship}] : []);
     const contacts=s.otherShips ?? [];
-    if(!this.movingSky && !frames.length && !this.bursts.length && !ships.length && !contacts.length && !s.flashes.length) return;
-    this.movingSky=!!(frames.length || this.bursts.length || ships.length || contacts.length || s.flashes.length);
     let used=0;
     const box=(x:number,y:number,z:number,w:number,h:number,d:number,color:number,yaw=0)=>{
       if(used<2048)this.draw(this.motion,used++,x,y,z,w,h,d,color,yaw);
@@ -863,13 +949,15 @@ export class Battlefield {
         box(x+.10,y+.29,z-1.23,.07,.06,.47,dark,time*18);
       } else {
         // Toy silhouettes: bright cap, stepped body and short blinking ribbon.
-        const width=kind==="sun"?.50:kind==="pulse"?.36:.28;
+        const violet=kind==="fusion";
+        const width=violet?.57:kind==="sun"?.50:kind==="pulse"?.36:.28;
         box(x,y,z,width,.70,width,white);
         box(x,y+.39,z,width*.86,.18,width*.86,paint);
         box(x,y+.51,z,width*.5,.13,width*.5,paint);
         box(x,y-.27,z,width+.07,.14,width+.07,dark);
         for(const a of [-1,1]) box(x+a*width*.66,y-.21,z,.17,.38,.16,paint);
         if(kind==="pulse")box(x,y+.04,z,.59,.13,.59,glass);
+        if(violet)for(const d of [-1,1])box(x,y+.13*d,z,.67,.085,.67,paint,time*d);
         if(kind==="sun")box(x,y+.10,z,.59,.29,.59,paint);
         for(let i=0;i<4;i++) {
           const d=.27-i*.05;
@@ -880,14 +968,10 @@ export class Battlefield {
         }
       }
     }
-    for(const b of this.bursts) {
-      const f=(tick-b.tick)/(.9*s.hz),d=.39*(1-f);
-      for(let i=0;i<16;i++) {
-        const a=i*Math.PI/8;
-        box(b.pos%s.size+Math.cos(a)*f*2,.4+Math.sin(f*Math.PI)*(1+i%3)*.51,
-          Math.floor(b.pos/s.size)+Math.sin(a)*f*2,d,d,d,i%2?b.color:0xffebb2);
-      }
-    }
+    this.wildlife.draw(s,tick,box,this.look[0],this.look[1],
+      (this.scale*this.width/this.height+1)*SQ2,(this.scale+1)*SQ6,this.pixelsPerTile()>=18);
+    if(!this.movingSky && !used)return;
+    this.movingSky=!!used;
     this.upload(this.motion,used);
     this.dirty=true;
   }

@@ -728,6 +728,11 @@ kbd {
 #post > button { color: #ffdd9b; }
 #post > span { display: block; margin-top: 4px; }
 #post progress { width: 100%; }
+#post .site-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 0; }
+#post .site-tabs [aria-pressed=true] { border-color: var(--teal); color: #b6fbe8; }
+#post .laboratory [data-lab=synthesis] { grid-column: 1 / -1; border-color: #9c84cc; }
+#post .laboratory button:disabled { opacity: .8; }
+#post .lab-queue { color: #dec1ff; display: flex; align-items: center; justify-content: space-between; }
 #post .contest, #post .reason { color: #ffb59b; }
 .deals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 6px; }
 .deals > span { grid-column: 1 / -1; color: var(--muted); }

@@ -29,13 +29,16 @@ def test_final_geography(layout, seed):
     sand, = components(geo, (p for p, k in enumerate(b.biomes) if k == "s"))
     assert geo.count / 8 <= len(sand) <= geo.count / 5
     assert set(sand).isdisjoint(b.lakes + b.river)
-    dry = b.walls.difference(b.lakes, b.river)
+    dry = b.walls.difference(b.lakes, b.river, b.forest)
     chains = list(components(geo, dry))
-    assert min(map(len, chains)) >= 12 and max(map(len, chains)) > b.size // 2
+    if b.passes:
+        assert min(map(len, chains)) >= 12 and max(map(len, chains)) > b.size // 2
+    else:
+        assert b.geography == "lakes" and not dry
     resources = {p: k for k, p, _ in b.nodes}
     blocked = b.walls | set(b.homes) | resources.keys()
     reached = flood(geo, b.homes[0], blocked)
-    assert b.passes and set(b.passes).issubset(reached) and b.post in reached
+    assert set(b.passes).issubset(reached) and b.post in reached
     for kind in ("ore", "gold", "oil"):
         patches = list(components(geo, (p for p, k in resources.items() if k == kind)))
         assert min(map(len, patches)) >= 2
@@ -45,7 +48,8 @@ def test_final_geography(layout, seed):
     island = next(q for q in reached if b.biomes[q] == "f")
     split = b.biomes[:island] + "s" + b.biomes[island + 1:]
     assert not validate(replace(b, biomes=split))
-    assert not validate(replace(b, walls=b.walls | {b.passes[0]}))
+    if b.passes:
+        assert not validate(replace(b, walls=b.walls | {b.passes[0]}))
 
 
 @pytest.mark.parametrize("layout,size", [("duel", 128), ("teams", 256), ("ffa", 256)])

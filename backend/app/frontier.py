@@ -13,7 +13,7 @@ from .heartland import LARGE, balanced, heartland, island_starts, ocean
 
 from .landforms import bankside_woods, channels, coastline, local_woods, style, transpose, valid_regions
 
-GENERATOR = 6
+GENERATOR = 7
 
 
 def flood(geo, home, blocked):
@@ -56,6 +56,11 @@ def opening(geo, home, blocked, resources):
 
 def validate(board: Terrain):
     """Require actual walkable approaches, including the landing of each crossing."""
+    if board is None:
+        return False
+    if board.version >= 7:
+        from .wilderness import check
+        return check(board)
     geo = grid(board.size)
     resources = {p: k for k, p, _ in board.nodes}
     blocked = board.walls | set(board.homes) | resources.keys()
@@ -198,6 +203,9 @@ def watershed(geo, homes, rng, modern=False, profile=""):
 
 
 def candidate(seed, attempt, layout, version=GENERATOR):
+    if version >= 7:
+        from .wilderness import trial
+        return trial(seed, attempt, layout)
     modern = version >= 5
     n = 256 if layout in LARGE else (80 if layout == "duel" else 128)
     if version < 4:

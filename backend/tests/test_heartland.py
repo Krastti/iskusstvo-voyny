@@ -30,7 +30,7 @@ def advance(game, count):
 
 
 @pytest.mark.parametrize("layout,size,players", [("duel", 80, 2), ("ffa", 128, 4), ("teams", 128, 4),
-                                                  ("eight", 256, 8), ("pairs", 256, 8)])
+                                                  ("eight", 196, 8), ("pairs", 196, 8)])
 @pytest.mark.parametrize("seed", [17, 42, 91])
 def test_stock_area_real_round_trip_and_team_approaches(layout, size, players, seed):
     board = frontier(seed, layout)

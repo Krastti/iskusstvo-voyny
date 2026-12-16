@@ -15,7 +15,7 @@ from .adaptive_brain import refusal
 from .campaign import ledgers, remember_hqs, resolve_support
 from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
-from .market import control
+from .market import control, lose_control, new_market
 from .shipping import update_ships
 from .expeditions import air_vision, update_air, update_zones
 from .model import Command, Entity, Options, Team, public_world, vision
@@ -23,6 +23,7 @@ from .orders import Refused, execute
 from .frontier import frontier
 from .grid import bit, grid
 from .terrain import HOME, Terrain, cell, generate
+from .wildlife import populate, update_wildlife
 from .world_events import advance_weather, next_warning, original_board
 
 
@@ -52,7 +53,8 @@ class Game:
         self.support = []
         self.geo = grid(self.board.size)
         self.sea = frozenset(self.board.sea)
-        self.ridges = self.board.walls.difference(self.board.river, self.board.lakes, self.sea)
+        self.islands = frozenset(self.board.islands)
+        self.ridges = self.board.walls.difference(self.board.river, self.board.lakes, self.sea, self.board.forest)
         self.tower_masks = {}
         self.rng = self.options.seed
         self.events = []
@@ -61,7 +63,7 @@ class Game:
         if self.options.layout == "pairs":
             self.alliances = [s // 2 for s in range(n)]
         self.effects = []
-        self.market = dict(owner=None, claim=None, held=0, ready=[0] * n)
+        self.market = new_market(self.board, n)
         self.eliminated = []
         self.serial = [0] * n
         self.log = []
@@ -87,6 +89,7 @@ class Game:
         if self.options.mode == "play":
             self.teams[0].profile = "human"
         self.start_position()
+        self.wildlife = populate(self)
         self.observe()
 
     def start_position(self):
@@ -337,7 +340,9 @@ class Game:
                 team.goal, team.reason = goal, reason
         self.rng = (1664525 * self.rng + 1013904223) & 0xFFFFFFFF
         if self.flashes:
-            self.flashes = [f for f in self.flashes if self.tick - f["tick"] < self.hz]
+            # Keep short, anonymous sound cues through several wire frames at ×8.
+            self.flashes = [f for f in self.flashes
+                            if self.tick - f["tick"] < self.hz * (5 if f["side"] < 0 else 1)]
         if self.teams[0].campaign:
             ledgers(self)
         if self.saplings:
@@ -356,6 +361,7 @@ class Game:
         self.tick += 1
         if self.next_weather is not None and self.tick >= self.next_weather:
             advance_weather(self)
+        update_wildlife(self)
         if self.tick == self.truce_until:
             self.notice(-1, "Перемирие закончилось. Атака доступна")
         self.observe()
@@ -372,8 +378,8 @@ class Game:
                     continue
                 self.eliminated.append(s)
                 team.drone = team.flight = team.ship = None
-                if self.market["owner"] == self.alliances[s]:
-                    self.market["owner"] = None
+                team.lab_job = None
+                lose_control(self, self.alliances[s])
                 for obj in self.own(s):
                     self.remove(obj)
                 team.goal, team.reason = "Выбыл", "Потерян последний штаб"
@@ -409,7 +415,7 @@ class Game:
         """Versioned JSON, never pickle. Derived geometry/visibility are rebuilt."""
         state = vars(self).copy()
         for key in ("board", "geo", "blocks", "eyes", "handled", "actors", "resources",
-                    "_source_mask", "_visible_nodes", "sea", "ridges", "tower_masks"):
+                    "_source_mask", "_visible_nodes", "sea", "islands", "ridges", "tower_masks"):
             state.pop(key)
         state.update(
             version=VERSION,
@@ -428,7 +434,7 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", "local-6", "local-7", VERSION):
+        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", "local-6", "local-7", "local-8", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None

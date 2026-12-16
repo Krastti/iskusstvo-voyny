@@ -5,7 +5,7 @@ import { menu, game, help } from "./layout";
 import { audio } from "./audio";
 import { icon } from "./icons";
 import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, teamMode, updateRecruit } from "./match-ui";
-import { alerts, coord, eligible, facility, inPlaza, landing, modern, postPanel, products, research, shipping } from "./frontier";
+import { alerts, coord, eligible, facility, inPlaza, landmarks, landing, modern, plazaAt, postPanel, products, research, shipping } from "./frontier";
 import { activeBases, insideZone, litCell, requiresMark } from "./board";
 import { drawStandards, mapPoint } from "./alliances";
 import { Battlefield } from "./scene";
@@ -64,18 +64,19 @@ const needsYard = new Set<Product>(["academy", "lab", "station", "airfield", "si
 const builds = [...new Set([...basic, ...advanced, ...modernBasic, ...modernAdvanced])];
 const passengers = new Set<number>();
 let development = false, postOpen = false;
+let selectedSite: number | undefined;
 const mobile = (e: Entity) =>
   e.side >= 0 && !builds.includes(e.kind as Building);
 const queues: Record<string, Product[]> = {
   hq: ["worker", "fortify", "carpentry", "carts"],
   factory: ["scout", "guard", "runner", "medic", "heavy"],
   lab: ["armor", "power", "tools"],
-  academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2", "coordination"],
-  silo: ["basic", "pulse", "sun"],
+  academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2", "coordination", "synthesis"],
+  silo: ["basic", "pulse", "sun", "fusion"],
   yard: ["gemcraft", "goldcraft", "mining", "charter", "district1", "district2"],
   port: ["ship"],
 };
-const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft", "charter", "coordination", "mining", "district1", "district2"]);
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2", "gemcraft", "goldcraft", "charter", "coordination", "mining", "district1", "district2", "synthesis"]);
 const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
 const materials: Resource[] = ["ore", "crystal", "wood", "gold", "oil"];
 const available = (s: State) => materials.slice(0, s.generator >= 3 ? 5 : s.generator >= 2 ? 4 : 2);
@@ -274,6 +275,7 @@ function showState(s: State) {
     s.walls = state.walls;
     s.fog = state.fog;
     s.biomes = state.biomes;
+    s.forest = state.forest;
   }
   const fresh = state?.match !== s.match || !E("battle"),
     result = s.result && (fresh || !state?.result);
@@ -286,6 +288,7 @@ function showState(s: State) {
     selected = [];
     passengers.clear();
     postOpen = development = false;
+    selectedSite = undefined;
     groups.clear();
     disarm();
     try {
@@ -388,7 +391,7 @@ function resultDialog() {
     : "Победа: " + esc(s.teams.find((_, i) => s.alliances[i] === winner)?.name);
   open(
     "result",
-    `<h2>${title}</h2><p>${esc(reason)}</p>${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · ${available(s).map(k => stock(k,t.stats[k],true)).join(" ")}<br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions">${s.lan ? s.lan.side === 0 ? '<button data-ui="lanClose">Закрыть комнату</button>' : '<button data-ui="leaveYes">Выйти</button>' : '<button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>'}${back}</div>`,
+    `<h2>${title}</h2><p>${esc(reason)}</p>${s.options.map === "frontier" && s.options.seed != null ? `<p>Код карты: <strong>${s.options.seed}</strong> · генератор v${s.generator}</p>` : ""}${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · ${available(s).map(k => stock(k,t.stats[k],true)).join(" ")}<br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions">${s.lan ? s.lan.side === 0 ? '<button data-ui="lanClose">Закрыть комнату</button>' : '<button data-ui="leaveYes">Выйти</button>' : '<button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>'}${back}</div>`,
   );
 }
 function canControl(s: State) {
@@ -424,7 +427,10 @@ function label(k: Entity["kind"] | Product) {
 }
 function productButton(k: Product, e: Entity) {
   const owner = state?.teams[0];
-  const p = k === "sun" && owner?.campaign ? owner.sunPrice : products(state,rules)[k];
+  if (k === "synthesis" && !owner?.canSelfStudy) return "";
+  if (k === "fusion" && !state?.laboratory && !owner?.canSelfStudy) return "";
+  const p = k === "sun" && owner?.campaign ? owner.sunPrice
+    : k === "fusion" && owner?.campaign ? owner.fusionPrice : products(state,rules)[k];
   if (!owner?.industry && ["mine", "mining", "district1", "district2"].includes(k)) return "";
   if (!owner?.campaign && ["platform", "charter", "coordination"].includes(k)) return "";
   if (!p || !state || (state.generator < 2 && (p.gold || p.wood))) return "";
@@ -444,13 +450,15 @@ function productButton(k: Product, e: Entity) {
     : missingResearch ? "Сначала: " + label(missingResearch)
       + (need && need !== missingResearch && !t.upgrades.includes(need) ? " → " + label(need) : "")
     : k === "ship" && (e.shipReady || t.ship?.port === e.id || e.queue.length) ? "Судно уже заказано"
+    : k === "fusion" && !t.upgrades.includes("synthesis")
+      ? t.canSelfStudy ? "Изучите в центре или захваченной лаборатории" : "Изучите в захваченной лаборатории"
     : need && !t.upgrades.includes(need) ? "Нужно: " + label(need)
     : k === "mine" && state.entities.filter(i => i.side === 0 && i.kind === "mine").length >= activeBases(state).length
       ? "Одна шахта на действующий штаб"
     : k === "coordination" && state.tick < rules.campaign.support.unlock*state.hz ? "Доступно с " + clock(rules.campaign.support.unlock)
-    : k === "sun" && t.sunReserved ? "Места уже заняты зарядом"
+    : (k === "sun" || k === "fusion") && t.sunReserved ? "Места уже заняты зарядом"
     : charge && e.queue.length ? "Идёт подготовка"
-    : u && (t.upgrades.includes(k) ||
+    : u && (t.upgrades.includes(k) || t.labJob?.product === k ||
        state.entities.some(i => i.side === 0 && i.queue.some(q => q.product === k)))
       ? t.upgrades.includes(k) ? "Изучено" : "В очереди"
     : missing ? `${names[missing]}: ещё ${p[missing] - t[missing]}`
@@ -463,6 +471,7 @@ function productButton(k: Product, e: Entity) {
   return `<button data-product="${k}" title="${label(k)} · ${esc(p.description)}${reason ? " · " + reason : ""}"
     ${reason ? "disabled" : ""} class="${build === k ? "armed" : ""}">
     <b>${icon(k)} ${k === "academy" ? "Исслед. центр" : label(k)}</b><small>${price} · ${seconds} с${slots}</small>
+    ${k === "synthesis" ? "<small>Реактор · без захвата</small>" : ""}
     ${fee ? `<small>Содержание: ${fee} зол. / ${rules.campaign.period} с</small>` : ""}
     ${reason ? `<small class="reason">${reason}</small>` : ""}</button>`;
 }
@@ -512,7 +521,7 @@ function resourceDetails(e: Entity, s:State) {
 function render() {
   if (!state || !E("economy")) return;
   const s = state;
-  html("post", postPanel(s, rules, postOpen, canControl(s)));
+  html("post", postPanel(s, rules, postOpen, canControl(s), selectedSite));
   html("alerts", alerts(s, rules, canControl(s)));
   E("economy").classList.toggle("economy-wide", s.teams.length > 2 && spectator(s));
   E("economy").classList.toggle("economy-eight", s.teams.length === 8 && spectator(s));
@@ -543,7 +552,7 @@ function render() {
           ? `Укажите цель: ${order === "advance" ? "движение с атакой" : order === "patrol" ? "патруль" : "точка сбора"} · Esc отменить`
           : s.options.mode === "play" && s.eliminated.includes(0)
             ? s.lan ? "Вы выбыли. Матч продолжается без доступа к чужому обзору." : "Вы выбыли. Матч продолжается в режиме наблюдения."
-            : s.options.mode === "watch" ? "WASD · камера M · карта альянсов"
+            : s.options.mode === "watch" ? `WASD · камера M · карта альянсов${s.options.map === "frontier" && s.options.seed != null ? " Код карты: " + s.options.seed : ""}`
             : workerSelected
               ? "ПКМ по источнику: добывать · ПКМ по земле: идти"
               : !selected.length && truce(s)
@@ -687,12 +696,14 @@ function canBuild(p: Point) {
 function describeCell(p:Point) {
   if(!state || state.fog[cell(p)]==="0")return "";
   const i=cell(p);
-  if(inPlaza(state,p,rules))return "Торговый пост";
+  const plaza = plazaAt(state, p, rules);
+  if (plaza) return plaza === state.laboratory ? "Заброшенная лаборатория" : "Торговый пост";
   if(state.bridges.includes(i))return "Переправа";
   if(state.river.includes(i))return "Река";
   if(state.lakes.includes(i))return "Озеро";
   if(state.sea?.includes(i))return "Море";
-  return state.walls.includes(i) ? "Скала" : ({s:"Пустыня", f:"Лес", e:"Опушка"} as Record<string,string>)[state.biomes[i]] ?? "";
+  if (state.forest?.includes(i)) return "Густой лес · нельзя рубить или пройти";
+  return state.walls.includes(i) ? "Скала" : ({s:"Пустыня", f:"Лес", e:"Опушка", n:"Снег"} as Record<string,string>)[state.biomes[i]] ?? "";
 }
 let drag: Point | null = null;
 function toggleAlliances() {
@@ -865,7 +876,9 @@ function bindField() {
     }
     const one = state.entities.find((i) => i.id === hit?.id);
     if (!one) {
-      if (hit && state.post?.pos === cell(hit.pos)) {
+      const site = hit && plazaAt(state, hit.pos, rules);
+      if (site) {
+        selectedSite = site.pos;
         postOpen = true;
         render();
         return;
@@ -1042,6 +1055,7 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     miniGround.width = miniGround.height = size;
     miniTerrain = new Uint8Array(size ** 2);
     for (const w of s.walls) miniTerrain[w] = 1;
+    for (const w of s.forest ?? []) miniTerrain[w] = 4;
     for (const w of s.river) miniTerrain[w] = 2;
     for (const w of s.lakes) miniTerrain[w] = 2;
     for (const w of s.sea ?? []) miniTerrain[w] = 2;
@@ -1053,6 +1067,8 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     for (let i = 0; i < miniTerrain.length; i++) {
       const f = s.fog.charCodeAt(i);
       const rgb = !miniTerrain[i] && f !== 48 && s.biomes[i] === "s" ? (f === 50 ? [199,148,82] : [98,79,53])
+        : !miniTerrain[i] && f !== 48 && s.biomes[i] === "n" ? (f === 50 ? [210,232,238] : [104,121,133])
+        : miniTerrain[i] === 4 && f !== 48 ? (f === 50 ? s.biomes[i] === "n" ? [52,102,98] : [25,78,64] : [21,44,38])
         : !miniTerrain[i] && f !== 48 && s.biomes[i] === "e" ? (f === 50 ? [150,151,82] : [72,74,41])
         : colors[f === 50 ? 5 + miniTerrain[i] : f === 49 ? 1 + miniTerrain[i] : 0];
       const p = 4 * i;
@@ -1072,13 +1088,18 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     const [x,y] = coord(s,pos);
     c.fillStyle = "#ffb87c"; c.fillRect((x+.5)*scale-2,(y+.5)*scale-1,4,2);
   }
-  if (s.post) {
-    const [x,y] = coord(s,s.post.pos);
+  for (const site of landmarks(s)) {
+    const [x, y] = coord(s, site.pos);
     c.save();
-    c.translate((x+.5)*scale,(y+.5)*scale);
-    c.rotate(Math.PI/4);
-    c.fillStyle="#30231a"; c.fillRect(-3,-3,6,6);
-    c.fillStyle="#fff6ac"; c.fillRect(-2,-2,4,4);
+    c.translate((x + .5) * scale, (y + .5) * scale);
+    if (site === s.laboratory) {
+      c.fillStyle = "#241735"; c.fillRect(-5,-2,10,4); c.fillRect(-2,-5,4,10);
+      c.fillStyle = "#bb95ff"; c.fillRect(-4,-1,8,2); c.fillRect(-1,-4,2,8);
+    } else {
+      c.rotate(Math.PI/4);
+      c.fillStyle = "#30231a"; c.fillRect(-3,-3,6,6);
+      c.fillStyle = "#fff6ac"; c.fillRect(-2,-2,4,4);
+    }
     c.restore();
   }
   if ((order === "activate" || order === "transport") && s.teams[0]) {
@@ -1248,9 +1269,10 @@ document.addEventListener("click", (e) => {
     }
   }
   if (state && d.jump !== undefined) scene?.center(coord(state,Number(d.jump)));
-  if (state && d.ui === "post" && state.post) {
-    postOpen = !postOpen;
-    if (postOpen) scene?.center(coord(state,state.post.pos));
+  if (state && (d.ui === "post" || d.site !== undefined)) {
+    selectedSite = d.site !== undefined ? Number(d.site) : selectedSite ?? state.post?.pos;
+    postOpen = d.site !== undefined || !postOpen;
+    if (postOpen && selectedSite !== undefined) scene?.center(coord(state, selectedSite));
     render();
   }
   if (state && d.ui === "projects") {
@@ -1258,13 +1280,20 @@ document.addEventListener("click", (e) => {
     development = !development;
     render();
   }
-  if (state && (d.exchange || d.ui === "recall" || d.ui === "hire")) {
-    const home = state.entities.find(u => u.kind === "hq" && u.side === 0);
-    if (home) {
-      if (d.exchange === "ore" || d.exchange === "gold" || d.exchange === "crystal") issue("exchange",[home.id],{product:d.exchange});
-      else if (d.ui === "recall") issue("recall",[home.id]);
-      else if (d.ui === "hire") issue("hire",[home.id]);
+  if (state && (d.exchange || d.ui === "recall" || d.ui === "hire" || d.lab)) {
+    const home = state.entities.find(u => u.kind === "hq" && u.side === 0 && u.progress >= 1 && !u.offline)
+      ?? state.entities.find(u => u.kind === "hq" && u.side === 0 && u.progress >= 1);
+    const pos = selectedSite ?? state.post?.pos;
+    if (home && pos !== undefined) {
+      const at = coord(state, pos);
+      if (d.exchange === "ore" || d.exchange === "gold" || d.exchange === "crystal")
+        issue("exchange", [home.id], {product: d.exchange, at});
+      else if (d.ui === "hire") issue("hire", [home.id], {at});
+      else if (d.lab === "cancel") issue("cancel", [home.id], {at});
+      else if (d.lab === "synthesis") issue("research", [home.id], {at, product: d.lab});
+      else if (d.lab === "warden" || d.lab === "specter") issue("hire", [home.id], {at, product: d.lab});
     }
+    if (home && d.ui === "recall") issue("recall", [home.id]);
   }
   if (d.passenger) {
     const id = Number(d.passenger);

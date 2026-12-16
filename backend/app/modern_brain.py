@@ -133,7 +133,7 @@ class ModernPolicy(CampaignPolicy):
             if members:
                 action = "move" if self.truce or goal in ("Береговая разведка", "Поздняя разведка",
                                                         "Разведка центра", "Отход из центра") else "advance"
-                if self.adaptive and self.geo.size == 256:
+                if self.adaptive and self.geo.size >= 196:
                     # Each remote order invokes a full path check for each
                     # member. Keep nearby reactions immediate and spread only
                     # long trips across successive councils.

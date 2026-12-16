@@ -63,10 +63,11 @@ def verify(browser, out):
     page = player.page
     dock, dest = json.loads((out / "port-ui.json").read_text())
     checks["load"](page, NAME)
+    game_size = page.evaluate("meter.size")
 
     def tile(pos):
         mini = page.locator("#mini").bounding_box()
-        page.mouse.click(mini["x"]+(pos[0]+.5)*mini["width"]/256, mini["y"]+(pos[1]+.5)*mini["height"]/256)
+        page.mouse.click(mini["x"]+(pos[0]+.5)*mini["width"]/game_size, mini["y"]+(pos[1]+.5)*mini["height"]/game_size)
         # A new frame refreshes meter.home; the camera is now at the dock, not the HQ.
         checks["field_click"](page, *pos, center=pos)
 

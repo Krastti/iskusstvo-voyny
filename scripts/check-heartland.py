@@ -105,7 +105,7 @@ def trial(seed, layout):
             for i, t in enumerate(game.teams):
                 for tech in t.upgrades:
                     first.setdefault(tech, [game.tick // game.hz, i])
-        if args.measure and game.tick == 300 * game.hz and b.size == 256:
+        if args.measure and game.tick == 300 * game.hz and b.size in (196, 256):
             summary["step_ms"] = benchmark(game)
     summary.update(first=first, orders=dict(orders), seconds=game.tick / game.hz,
                    ruler=game.result and game.result["winner"], reason=game.result and game.result["reason"])

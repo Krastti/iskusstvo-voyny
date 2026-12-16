@@ -5,6 +5,7 @@ export const landscapes = {
   divide: "Водораздел",
   delta: "Дельта",
   archipelago: "Архипелаг",
+  lakes: "Озёрный край",
 };
 
 export function riverLabel(s: State) {

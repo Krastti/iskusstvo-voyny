@@ -118,7 +118,7 @@ def eight():
         for i, peer in enumerate(peers):
             state = peer.read("state")
             assert state["lan"]["side"] == i and state["teams"][i] and sum(map(bool, state["teams"])) == 1
-            assert state["size"] == 256 and state["walls"]
+            assert state["size"] == 196 and state["walls"]
         host.ask("speed", speed=8)
 
         def watch(i):

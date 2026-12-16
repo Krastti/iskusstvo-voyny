@@ -13,6 +13,7 @@ from fastapi import WebSocketDisconnect
 
 from .balance import SPEEDS, rules
 from .grid import bit
+from .market import lose_control
 from .model import Options, public_world
 from .orders import Refused, require
 from .simulation import Game
@@ -22,7 +23,7 @@ NETWORKS = tuple(map(IPv4Network, ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/1
 
 # Ordered socket only. Resources and visibility are *never* borrowed from
 # another player, including after a reconnect, sudden event, or surrender.
-TERRAIN_KEYS = ("crossings", "biomes", "river", "lakes", "bridges", "sea", "passes", "walls")
+TERRAIN_KEYS = ("crossings", "biomes", "forest", "river", "lakes", "bridges", "sea", "passes", "walls")
 
 
 class Peer:
@@ -300,17 +301,14 @@ class Room:
                 self.cancel(seat)
                 game.eliminated.append(side)
                 team = game.teams[side]
-                team.drone = team.flight = team.ship = None
+                team.drone = team.flight = team.ship = team.lab_job = None
                 for unit in game.own(side):
                     game.remove(unit)
                 game.notice(-1, f"Игрок {side + 1} сдался")
                 alliance = game.alliances[side]
                 if not any(other == alliance and i not in game.eliminated
                            for i, other in enumerate(game.alliances)):
-                    if game.market["owner"] == alliance:
-                        game.market["owner"] = None
-                    if game.market["claim"] == alliance:
-                        game.market.update(claim=None, held=0)
+                    lose_control(game, alliance)
                 game.observe()
                 game.finish_if_needed()
             else:

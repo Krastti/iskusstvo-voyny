@@ -11,7 +11,7 @@ from .heartland import START_RADIUS
 def style(seed, layout, n):
     # Retries change the details, not the promised class of map.
     rng = Random(f"relief:6:{layout}:{seed}")
-    return rng.choice(("valley", "divide", "archipelago" if n == 256 else "delta")), bool(rng.getrandbits(1))
+    return rng.choice(("valley", "divide", "archipelago" if n in (196, 256) else "delta")), bool(rng.getrandbits(1))
 
 
 def channels(geo, rng, profile):
@@ -105,11 +105,13 @@ def transpose(board):
         return p % n * n + p // n
 
     layers = {k: tuple(sorted(map(turn, getattr(board, k)))) for k in (
-        "river", "lakes", "bridges", "passes", "sea", "islands",
+        "river", "lakes", "bridges", "passes", "sea", "islands", "forest",
     )}
     return replace(
         board, **layers, walls=frozenset(map(turn, board.walls)),
         homes=tuple(map(turn, board.homes)), post=turn(board.post),
+        posts=tuple(map(turn, board.posts)),
+        laboratory=turn(board.laboratory) if board.laboratory is not None else None,
         crossings=tuple(map(turn, board.crossings)), heart=tuple(map(turn, board.heart)),
         nodes=tuple((kind, turn(p), t) for kind, p, t in board.nodes),
         biomes="".join(board.biomes[i::n] for i in range(n)), transposed=True,
@@ -119,10 +121,24 @@ def transpose(board):
 def valid_regions(geo, board, blocked, resources):
     # A distant outlier cannot qualify as "central" merely by adding its ID.
     heart = set(board.heart)
-    center = board.crossings[len(board.crossings)//2]
+    if board.crossings:
+        center = board.crossings[len(board.crossings)//2]
+    elif board.geography == "lakes" and board.post is not None:
+        # Without a bridge, the opposite pair of woodlots straddles the
+        # market. The public square is still five cells off its axis.
+        stride = geo.size if board.transposed else 1
+        center = next((board.post + d for d in (5*stride, -5*stride)
+                       if board.post + d*2 in heart), None)
+        if center is None:
+            return False
+    else:
+        return False
     if not heart <= resources.keys() or any(geo.dist(center, p) > 16 for p in heart):
         return False
-    if any(all(geo.dist(h, p) > START_RADIUS for h in board.homes) for p in resources.keys() - heart):
+    forest = set(board.forest)
+    if any(all(geo.dist(h, p) > START_RADIUS for h in board.homes)
+           and not (resources[p] == "wood" and any(q in forest for q in geo.adj[p]))
+           for p in resources.keys() - heart):
         return False
     # Every square of the initial construction disk is clear before spawning.
     for h in board.homes:

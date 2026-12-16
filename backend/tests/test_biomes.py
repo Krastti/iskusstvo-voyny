@@ -18,8 +18,8 @@ from app.simulation import Game
 def test_biomes_have_walkable_oil_and_comparable_delivery_times(layout, seed):
     b = frontier(seed, layout)
     geo = grid(b.size)
-    assert b.version == 6 and b == candidate(seed, b.attempt, layout)
-    assert {"f", "s"} <= {b.biomes[h] for h in b.homes}
+    assert b.version == 7 and b == candidate(seed, b.attempt, layout)
+    assert "s" in {b.biomes[h] for h in b.homes} and any(b.biomes[h] in "fn" for h in b.homes)
     assert geo.count / 8 <= b.biomes.count("s") <= geo.count / 5 and b.biomes.count("f") > geo.count // 3
     assert b.biomes != frontier(seed + 1, layout).biomes
     resources = {p: k for k, p, _ in b.nodes}

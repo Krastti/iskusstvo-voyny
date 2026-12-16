@@ -1,6 +1,7 @@
 """Abstract RTS abilities. Timed board effects, no physical flight model."""
 
 from .balance import AIR, AREAS, PRODUCTS, HELI_RADIUS
+from .campaign import flash
 from .grid import bit
 from .model import Entity
 
@@ -133,6 +134,7 @@ def update_zones(game, changes):
         game.effects.remove(zone)
         if game.truce:
             continue
+        flash(game, zone["kind"], zone["pos"], -1)
         spec = AREAS[zone["kind"]]
         for u in game.actors.values():
             if game.alliances[u.side] == game.alliances[zone["side"]]:

@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from itertools import chain
+from secrets import randbits
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -20,10 +21,11 @@ from .balance import (
     ORDERS,
     PRODUCTS,
     SUPPLY,
-    UNITS,
+    UNITS, LATE_CHARGES,
 )
 from .grid import bit
-from .market import plaza
+from .market import plaza, posts, self_study
+from .wildlife import visible_wildlife
 
 
 class Strict(BaseModel):
@@ -61,6 +63,9 @@ class Options(Strict):
         if self.scenario:
             self.opponent = "spark" if self.scenario in (2, 5, 6) else "bastion"
             self.map = "valley"
+        # Draw once, before the room/snapshot is created. Zero is an explicit seed.
+        if self.map == "frontier" and "seed" not in self.model_fields_set:
+            self.seed = randbits(31)
         return self
 
 
@@ -229,6 +234,7 @@ class Team:
     industry: bool = False  # Absent on local-7 slots; preserve prices, HQ and placement rules.
     grants: int = 0
     sun_uses: int = 0
+    lab_job: dict | None = None
     unpaid: bool = False
     known_hqs: dict[str, int] = field(default_factory=dict)
     ship: dict | None = None
@@ -267,17 +273,20 @@ class Team:
 
     @staticmethod
     def sun_reserved(own):
-        return any(u.charge == "sun" or any(q["product"] == "sun" for q in u.queue) for u in own)
+        return any(u.charge in LATE_CHARGES or any(q["product"] in LATE_CHARGES for q in u.queue) for u in own)
+
+    def lab_slots(self):
+        return self.prices[self.lab_job["product"]].pop if self.lab_job else 0
 
     def capacity(self, own):
-        used = cap = 0
+        used, cap = self.lab_slots(), 0
         prices = self.prices
         supply = MODERN_SUPPLY if self.modern else SUPPLY
         has_hq = False
         for obj in own:
             used += prices[obj.kind].pop
-            if obj.charge == "sun":
-                used += prices["sun"].pop
+            if obj.charge in LATE_CHARGES:
+                used += prices[obj.charge].pop
             if not obj.remaining:
                 cap += supply.get(obj.kind, 0)
                 has_hq |= obj.kind == "hq"
@@ -317,13 +326,16 @@ class Team:
             campaign=self.campaign,
             industry=self.industry,
             sunUses=self.sun_uses,
+            labJob=self.lab_job.copy() if self.lab_job else None,
+            fusionPrice=vars(self.prices["fusion"]).copy(),
             sunPrice=vars(self.prices["sun"]).copy(),
             sunReserved=self.campaign and self.sun_reserved(own),
             upkeep=self.upkeep(own),
             upkeepDue=(tick // (hz * UPKEEP_PERIOD) + 1) * hz * UPKEEP_PERIOD,
             unpaid=self.unpaid,
             reserved=(sum(self.prices[item["product"]].pop for u in own for item in u.queue)
-                      + sum(self.prices["sun"].pop for u in own if u.charge == "sun")),
+                      + sum(self.prices[u.charge].pop for u in own if u.charge in LATE_CHARGES)
+                      + self.lab_slots()),
             pop=pop,
             cap=cap,
             idle=idle,
@@ -423,6 +435,7 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             teams[s]["heliRadius"] = HELI_RADIUS.get(game.board.size, 0) if team.modern else 0
             teams[s]["radius"] = board_radius(game.board.size, team.upgrades)
             teams[s]["buildRadius"] = team.build_radius(game.board.size)
+            teams[s]["canSelfStudy"] = self_study(game, s)
             teams[s]["marks"] = [
                 dict(pos=ally.drone["pos"], end=ally.drone["end"], radius=AIR["reveal"])
                 for i, ally in enumerate(game.teams)
@@ -484,9 +497,12 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
                                      or "from" in f and not eyes & bit(f["from"])):
                 continue
             flashes.append({key: value for key, value in f.items() if key != "audience"})
+    markets = [plaza(game, side, p) for p in posts(game.board)]
+    laboratory = game.board.laboratory
     return dict(
         type="state",
         flashes=flashes,
+        wildlife=[] if planning else visible_wildlife(game, eyes),
         remembered=sorted(headquarters, key=lambda mark: mark["pos"]),
         tick=game.tick,
         hz=game.hz,
@@ -502,12 +518,16 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
         eliminated=game.eliminated.copy(),
         gates=list(game.board.gates),
         crossings=list(game.board.crossings),
-        post=plaza(game, side),
+        post=markets[0] if markets else None,
+        posts=markets,
+        laboratory=plaza(game, side, laboratory) if laboratory is not None else None,
         effects=[dict(kind=e["kind"], pos=e["pos"], end=e["end"], radius=AREAS[e["kind"]]["radius"],
                       **({k: e[k] for k in ("origin", "start") if k in e}
                          if side is None or side == e["side"] else {}))
                  for e in game.effects
                  if side is None or side in e["audience"]],
+        forest=[] if planning or observer_delta else list(game.board.forest),
+        **({"islands": game.islands} if planning else {}),
         biomes="" if planning or observer_delta else game.board.biomes,
         river=[] if planning else list(game.board.river),
         lakes=[] if planning else list(game.board.lakes),

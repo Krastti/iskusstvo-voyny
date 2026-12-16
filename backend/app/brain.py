@@ -66,6 +66,13 @@ class Commander(AdaptivePolicy):
         self.profile = profile
         self.weights = PROFILES[profile]
         self.adaptive = self.team.get("industry", False)
+        self.regional = self.adaptive and view["generator"] >= 7
+        self.islands = view.get("islands", frozenset()) if self.regional else frozenset()
+        self.posts = view.get("posts") or ([view["post"]] if view["post"] else [])
+        self.laboratory = view.get("laboratory")
+        self.landmarks = [site["pos"] for site in self.posts]
+        if self.laboratory:
+            self.landmarks.append(self.laboratory["pos"])
         if profile == "forge" and not self.adaptive:
             self.workers += 2
         self.mem = memory.copy()
@@ -139,7 +146,12 @@ class Commander(AdaptivePolicy):
 
     def pass_at(self, y):
         mid = self.geo.size // 2 - 1
-        return self.crossings.get(y, self.geo.cell(y, mid) if self.transposed else self.geo.cell(mid, y))
+        p = self.crossings.get(y, self.geo.cell(y, mid) if self.transposed else self.geo.cell(mid, y))
+        if self.regional and not self.crossings:
+            # Lake districts have no named ford. Prefer open public terrain.
+            return min((q for q in self.geo.around(p, 12) if q not in self.blocks and q not in self.islands),
+                       key=lambda q: self.geo.dist(q, p), default=self.home)
+        return p
 
     def scout_choice(self):
         """One scout maps a pass; redirect the force when that pass is contested."""
@@ -360,8 +372,7 @@ class Commander(AdaptivePolicy):
             if p not in self.occupied
             and p not in self.blocks
             and p not in self.view["bridges"]
-            and (not self.view["post"] or self.geo.square_distance(
-                p, self.view["post"]["pos"]) > POST_RADIUS ** 2)
+            and all(self.geo.square_distance(p, center) > POST_RADIUS**2 for center in self.landmarks)
             and self.view["fog"][p] == "2"
             and (not self.campaign or kind == "hq" or any(
                 u["kind"] == "hq" and self.geo.square_distance(self.position(u), p) <= self.team["buildRadius"]**2

@@ -27,10 +27,10 @@ class CampaignPolicy:
             if (self.time // 180 + self.side) % 2:
                 aim = self.geo.count - 1 - aim
         for p in self.geo.around(aim, 24):
-            if self.view["fog"][p] == "0" and p not in self.blocks and self.geo.dist(p, aim) < 6:
+            if self.view["fog"][p] == "0" and p not in self.islands and p not in self.blocks and self.geo.dist(p, aim) < 6:
                 return p
         return min((p for p in range(0, self.geo.count, 23)
-                    if self.view["fog"][p] == "0" and p not in self.blocks),
+                    if self.view["fog"][p] == "0" and p not in self.islands and p not in self.blocks),
                    key=lambda p: self.geo.dist(p, aim), default=self.view["post"]["pos"] if self.view["post"] else self.home)
 
     def restore_workers(self):
