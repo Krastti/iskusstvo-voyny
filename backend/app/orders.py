@@ -1,9 +1,11 @@
 """Only this module accepts commands. Validation precedes every debit or assignment."""
 
 from .balance import (
+    BARTER,
     BUILDINGS,
     DEPOSITS,
     JOBS,
+    MATERIALS,
     MAX_ORDERS,
     MAX_QUEUE,
     PRODUCTS,
@@ -25,12 +27,11 @@ def require(ok, message):
 
 
 def spend(team, price):
-    require(
-        team.ore >= price.ore and team.crystal >= price.crystal,
-        f"Нужно: руда {price.ore}, кристаллы {price.crystal}",
-    )
-    team.ore -= price.ore
-    team.crystal -= price.crystal
+    missing = [f"{MATERIALS[k]}: {getattr(price, k)}" for k in DEPOSITS
+               if getattr(team, k) < getattr(price, k)]
+    require(not missing, "Нужно: " + ", ".join(missing))
+    for k in DEPOSITS:
+        setattr(team, k, getattr(team, k) - getattr(price, k))
 
 
 def cancel(game, side, building, index):
@@ -45,10 +46,13 @@ def cancel(game, side, building, index):
         items = building.queue
         require(items and (index is None or index < len(items)), "В очереди нет такого заказа")
         kind, factor = items.pop(index if index is not None else -1)["product"], 1
-    ore, crystal = int(PRODUCTS[kind].ore * factor), int(PRODUCTS[kind].crystal * factor)
-    team.ore += ore
-    team.crystal += crystal
-    return f"Возврат: {ore} руды, {crystal} кристаллов"
+    refunds = []
+    for k in DEPOSITS:
+        count = int(getattr(PRODUCTS[kind], k) * factor)
+        if count:
+            setattr(team, k, getattr(team, k) + count)
+            refunds.append(f"{MATERIALS[k]}: {count}")
+    return "Возврат: " + ", ".join(refunds)
 
 
 def slots(game, target, units, blocked, occupied):
@@ -73,11 +77,23 @@ def execute(game, side: int, cmd: Command):
     team = game.teams[side]
     action, product = cmd.action, cmd.product
     obj = group[0]
+    if game.truce and action == "advance":
+        raise Refused("Действует перемирие. До 2:00 доступно обычное движение")
     if cmd.at:
         require(max(cmd.at) < game.board.size, "Точка за пределами карты")
     dest = game.geo.cell(*cmd.at) if cmd.at else None
     own = game.own(side)
 
+    if action == "trade":
+        require(len(group) == 1 and obj.kind == "depot" and not obj.remaining, "Нужен готовый склад")
+        require(product in BARTER and game.board.version >= 2, "Нет такого обмена")
+        cost, reward, count = BARTER[product]
+        require(getattr(team, product) >= cost, f"Нужно: {MATERIALS[product]}: {cost}")
+        setattr(team, product, getattr(team, product) - cost)
+        setattr(team, reward, getattr(team, reward) + count)
+        message = f"Обмен: −{cost} ({MATERIALS[product]}), +{count} ({MATERIALS[reward]})"
+        game.notice(side, message, obj.pos)
+        return message
     if action in ("train", "research", "cancel", "rally"):
         require(len(group) == 1 and obj.kind in BUILDINGS, "Выберите одно здание")
         if action == "cancel":
@@ -93,6 +109,8 @@ def execute(game, side: int, cmd: Command):
             return "Точка сбора изменена"
         require(len(obj.queue) < MAX_QUEUE, "Очередь заполнена")
         require(product in JOBS.get(obj.kind, ()), "Нужен другой тип здания")
+        if product in ("carpentry", "carts"):
+            require(game.board.version >= 2, "Улучшение доступно на новом Рубеже")
         price = PRODUCTS[product]
         if action == "research":
             require(product in UPGRADES, "Выберите улучшение")
@@ -115,8 +133,10 @@ def execute(game, side: int, cmd: Command):
     if action == "build":
         require(product in BUILDINGS and all(u.kind == "worker" for u in group), "Нужны рабочие")
         require(game.eyes[side] & bit(dest), "Сначала разведайте место стройки")
+        require(dest not in game.board.bridges, "Нельзя строить на переправе")
+        require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
         require(
-            dest not in game.board.walls and all(u.pos != dest for u in game.objects.values()),
+            dest not in game.blocks and all(u.pos != dest for u in game.actors.values()),
             "Клетка занята",
         )
         blocks = game.known_blocks(side)
@@ -136,7 +156,7 @@ def execute(game, side: int, cmd: Command):
         require(dest not in game.board.walls, "Непроходимая местность")
         busy = {
             u.pos
-            for u in game.objects.values()
+            for u in game.actors.values()
             if u.unit and u.id not in cmd.ids and (u.side == side or bit(u.pos) & game.eyes[side])
         }
         tasks = []
@@ -155,6 +175,7 @@ def execute(game, side: int, cmd: Command):
         require(target is not None and bit(target.pos) & game.eyes[side], "Цель вне видимости")
         if target.side >= 0 and target.side != side:
             require(game.alliances[target.side] != game.alliances[side], "Это союзник")
+            require(not game.truce, "Действует перемирие. Атака станет доступна в 2:00")
             require(all(u.fighter and u.kind != "medic" for u in group), "Выберите боевые отряды")
             job = "focus"
         else:

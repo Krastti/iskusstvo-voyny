@@ -22,7 +22,8 @@ def trial(options):
     while not game.result:
         game.step()
         if game.tick % game.hz == 0:
-            assert len({o.pos for o in game.objects.values()}) == len(game.objects)
+            active = [o.pos for o in game.objects.values() if o.hp > 0]
+            assert len(set(active)) == len(active)
     left, right = game.teams
 
     def first_attack(side):
@@ -59,7 +60,7 @@ def benchmark(count):
     """Isolate motion/rendering: one two-tile patrol per worker, no free production."""
     game = Game(dict(seed=17, layout="teams", map="frontier"))
     for u in list(game.objects.values()):
-        if u.kind != "hq":
+        if u.kind != "hq" and u.side >= 0:
             game.remove(u)
     for team in game.teams:
         team.ore = team.crystal = 0
@@ -90,16 +91,20 @@ def benchmark(count):
     return game
 
 
-def measure_steps(game):
+def measure_steps(game, speed):
+    """One wall minute of work per rate, without sleeping or transport costs."""
+    game = Game.restore(game.dump())
+    game.speed = speed
+    ticks = game.hz * 60 * speed
     samples = []
-    for tick in range(600):
+    for _ in range(ticks):
         start = time.perf_counter_ns()
         game.step()
         samples.append((time.perf_counter_ns() - start) / 1e6)
     count = sum(u.unit and u.order.get("action") == "patrol" for u in game.objects.values())
     assert count == len([u for u in game.objects.values() if u.unit])
     print(
-        "ticks=600 patrols=",
+        f"speed={speed} ticks={ticks} sources={len(game.objects)-len(game.actors)} patrols=",
         count,
         "step ms (mean/p95/max):",
         *(
@@ -137,7 +142,8 @@ def fixtures(path, include_results):
         for count in (100, 200):
             g = benchmark(count)
             db.save(g, "bench" + str(count), name=f"Патруль {count}")
-            measure_steps(g)
+            for speed in (1, 4):
+                measure_steps(g, speed)
             assert sum(bool(u.order) for u in g.objects.values()) == count
         if include_results:
             cases = set()

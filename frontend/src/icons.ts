@@ -1,0 +1,43 @@
+// Small original line glyphs, always paired with a label or accessible name.
+const paths: Record<string, string> = {
+  ore: "M3 16 7 6h10l4 10-4 3H7z M3 16h18 M9 16l2-10 M15 16l-2-10",
+  crystal: "M12 2 21 9 12 22 3 9z M3 9h18 M12 2 8 9l4 13 4-13z",
+  wood: "M12 2 5 11h3l-5 6h18l-5-6h3z M12 17v5 M9 22h6",
+  gold: "M20 9a8 5 0 1 1-16 0 8 5 0 1 1 16 0v6a8 5 0 0 1-16 0V9 M10 9h4 M8 14v5 M16 14v5",
+  people: "M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 21v-2a7 6 0 0 1 14 0v2 M17 4q6 3 0 6 M19 14q3 1 3 6",
+  worker: "M4 10a8 8 0 0 1 16 0 M2 11h20 M10 7V2h4v5 M6 14a6 6 0 0 0 12 0 M3 22l4-3 M21 22l-4-3",
+  home: "M3 10 12 3l9 7 M5 10v11h14V10 M10 21v-7h4v7",
+  hq: "M4 21V10h16v11z M8 10V7h8v3 M12 7V2l6 2-6 2 M10 21v-6h4v6",
+  house: "M2 12 12 3l10 9 M5 10v10h14V10 M10 20v-6h4v6",
+  factory: "M3 21V10l7-4v5l6-4v5h5v9z M18 9V3h3v7 M7 16h2 M13 16h2",
+  lab: "M8 3h8 M10 3v7l-6 9q-1 2 2 2h12q3 0 2-2l-6-9V3 M8 14h8 M13 17h1",
+  depot: "M3 8 12 3l9 5v13H3z M7 21V11h10v10 M7 14h10 M7 17h10",
+  advance: "M4 16 12 8l8 8 M4 10l8-8 8 8 M12 8v14",
+  patrol: "M3 8h17l-4-4 M20 16H3l4 4 M20 8l-3 3 M3 16l3-3",
+  stop: "M5 5h14v14H5z",
+  hold: "M12 3 4 6v5q0 7 8 11 8-4 8-11V6z M9 12l2 2 4-5",
+  rally: "M5 22V3h14l-3 5 3 5H5 M2 21h6",
+  carts: "M2 4h3l3 12h12l2-9H6 M11 20a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0 M20 20a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0",
+  carpentry: "M4 8 9 3h7l4 4-4 4-3-3-8 13-3-3L11 7 8 6 6 9z",
+  fortify: "M4 21V4h4v4h2V4h4v4h2V4h4v17z M10 21v-6h4v6",
+  scout: "M2 12q10-14 20 0-10 14-20 0z M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
+  medic: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6z",
+  runner: "M2 7h8 M2 12h6 M2 17h8 M12 5l8 7-8 7",
+  heavy: "M12 2 3 7v10l9 5 9-5V7z M3 7l9 5 9-5 M12 12v10",
+  power: "M14 2 4 14h7l-1 8 10-13h-7z",
+  clock: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 7v5l4 2",
+  pause: "M7 5h3v14H7z M14 5h3v14h-3z",
+  play: "M6 4v16l13-8z",
+  load: "M2 19V5h8l2 3h9v3 M2 19l4-8h16l-4 8z",
+  menu: "M3 6h18 M3 12h18 M3 18h18",
+  settings: "M4 6h5 M13 6h7 M9 4h4v4H9z M4 17h9 M17 17h3 M13 15h4v4h-4z",
+  help: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9a3 3 0 1 1 5 2l-2 2v1 M12 17h.1",
+};
+paths.guard = paths.armor = paths.hold;
+paths.tools = paths.carpentry;
+paths.trade = paths.patrol;
+
+export function icon(name: string, size = 17): string {
+  const d = paths[name];
+  return d ? `<svg class="icon" aria-hidden="true" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>` : "";
+}

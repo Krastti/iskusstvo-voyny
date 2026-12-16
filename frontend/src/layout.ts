@@ -1,3 +1,5 @@
+import { icon } from "./icons";
+
 export const menu = `
 <section class="menu">
 <svg class="landscape" viewBox="0 0 1366 768" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
@@ -22,20 +24,47 @@ export const menu = `
 <header class="brand"><span class="emblem">◈</span> ИСКУССТВО ВОЙНЫ <span class="brand-detail">ЛОКАЛЬНАЯ СТРАТЕГИЯ</span></header>
 <div class="menu-content"><p class="eyebrow"><span></span> ПОЛЕВОЙ ТЕРМИНАЛ / 01</p><h1>Искусство<br>войны<span class="accent">.</span></h1>
 <p class="intro">Разведайте местность, наладьте добычу<br>и лишите соперника последнего штаба.</p>
-<nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b><span aria-hidden="true">→</span></button><button data-ui="continue"><b>Продолжить</b><span aria-hidden="true">↻</span></button><button data-ui="load"><b>Загрузить</b><span aria-hidden="true">⌘</span></button><button data-ui="watch"><b>Наблюдать матч ИИ</b><span aria-hidden="true">◎</span></button>
-<div class="utility"><button data-ui="settings">Настройки</button><button data-ui="help">Как играть</button></div></nav></div>
+<nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b>${icon("play",20)}</button><button data-ui="continue"><b>Продолжить</b>${icon("clock",20)}</button><button data-ui="load"><b>Загрузить</b>${icon("load",20)}</button><button data-ui="watch"><b>Наблюдать матч ИИ</b>${icon("scout",20)}</button>
+<div class="utility"><button data-ui="settings">${icon("settings")} Настройки</button><button data-ui="help">${icon("help")} Как играть</button></div></nav></div>
 <footer class="menu-footer"><span id="status"></span><a href="/?diagnostics">Диагностика →</a></footer>
 <aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–256 КЛЕТОК</aside></section>`;
 
 export const game = `
 <section class="game">
-<header class="topbar"><button class="game-brand" data-ui="leave" title="В главное меню">◈ <span>ИСКУССТВО ВОЙНЫ</span></button><div id="economy"></div><div class="game-controls"><button id="pause" data-ui="pause" title="Пауза · Пробел"></button><label class="sr" for="speed">Скорость</label><select id="speed" title="Скорость симуляции"><option value="0.5">0,5×</option><option value="1">1×</option><option value="2">2×</option></select><button data-ui="gameMenu" title="Меню матча">Меню</button></div></header>
-<section class="field" id="field"><canvas id="battle" aria-label="Поле матча"></canvas><div id="selection" hidden></div><div class="field-info"><div id="fieldInfo"></div><div id="observer"></div></div><div class="guide" id="guide"></div><small id="cursorCell" class="cursor-cell"></small><aside class="events"><p class="eyebrow">ЖУРНАЛ</p><div id="events"></div></aside></section>
-<footer class="hud"><section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="Нажмите, чтобы перенести камеру"></canvas></section>
-<section class="info-panel"><p class="eyebrow">ВЫБРАНО</p><div id="inspect"></div></section>
-<section class="orders-panel"><p class="eyebrow">ПРИКАЗЫ <button data-ui="help">Управление</button></p><div id="orders"></div></section></footer></section>`;
+<header class="topbar">
+  <button class="game-brand" data-ui="leave" aria-label="В главное меню" title="В главное меню">${icon("home",20)}</button>
+  <div id="economy"></div>
+  <div class="game-controls">
+    <button id="pause" data-ui="pause" title="Пауза · Пробел"></button>
+    <label class="sr" for="speed">Скорость</label>
+    <select id="speed" title="Скорость игры. Перемирие и добыча идут в игровом времени">
+      <option value="0.5">0,5×</option><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option>
+    </select>
+    <button data-ui="gameMenu" title="Меню матча · Esc">${icon("menu")} Меню</button>
+  </div>
+</header>
+<section class="field" id="field">
+  <canvas id="battle" aria-label="Поле матча"></canvas>
+  <div id="selection" hidden></div>
+  <div class="field-info"><div id="fieldInfo"></div><div id="truce"></div></div>
+  <div class="guide" id="guide"></div>
+  <small id="cursorCell" class="cursor-cell"></small>
+  <details class="events" open><summary class="eyebrow">ЖУРНАЛ</summary><div id="events"></div></details>
+</section>
+<footer class="hud">
+  <section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="Нажмите, чтобы перенести камеру"></canvas></section>
+  <section class="info-panel"><p class="eyebrow">ВЫБРАНО <button data-ui="home" title="Показать штаб">${icon("hq",14)} Штаб</button></p><div id="inspect"></div></section>
+  <section class="orders-panel">
+    <p class="eyebrow"><span id="ordersLabel">ПРИКАЗЫ</span><button data-ui="help">${icon("help",14)} Управление</button></p>
+    <div id="orders"></div><div id="observer"></div>
+  </section>
+</footer></section>`;
 
 export const help = `<h2>Как играть</h2><p>В дуэли и режиме «Каждый за себя» побеждает последняя сторона со штабом. В «Командах» побеждает союз, у которого остался хотя бы один штаб, когда противник потерял все свои. Если штабов не осталось ни у кого, объявляется ничья.</p>
 <p><b>Лимит обычного матча: 30 минут.</b> Если остались штабы нескольких сторон или команд, сравниваются очки: стоимость уцелевших отрядов и завершённых зданий с учётом доли оставшегося здоровья, плюс 10% добытых ресурсов. Равный счёт означает ничью.</p>
-<p>Выберите рабочего и нажмите ПКМ по золотой руде или фиолетовому кристаллу, чтобы начать добычу. Рабочий сам доставит ресурсы и вернётся. Для ремонта нажмите ПКМ по повреждённому союзному зданию: рабочий восстанавливает до 8 здоровья в секунду за 1 руду.</p>
+<p>Первые две игровые минуты идут без боя. Стройте и исследуйте карту. На скорости 4× перемирие длится 30 реальных секунд без паузы. У старых сохранений и контрольных позиций перемирия нет.</p>
+<p><b>I</b> выберет свободного рабочего. Нажмите ПКМ по источнику. Когда рабочий донесёт груз до штаба или склада, запас увеличится. Для ремонта нажмите ПКМ по повреждённому своему зданию: +8 здоровья за 1 железо в секунду.</p>
+<p><span class="ore">${icon("ore")} Железо</span> и <span class="crystal">${icon("crystal")} кристаллы</span> нужны для строительства и найма. На новом «Рубеже» есть ещё два ресурса:</p>
+<p><span class="wood">${icon("wood")} Древесина</span> ускоряет стройку после изучения «Плотников» в штабе. Пять сборов с дерева, затем на свободной клетке оно может вырасти рядом с двумя деревьями по сторонам.</p>
+<p><span class="gold">${icon("gold")} Золото</span> открывает «Повозки» для быстрой доставки. На складе можно обменять древесину на железо, золото на кристаллы. Через реку ведут деревянные переправы.</p>
 <ul><li><b>Камера:</b> WASD, края поля, колесо мыши и мини-карта.</li><li><b>Выбор:</b> ЛКМ или рамка; Shift добавляет; двойной клик выбирает видимые отряды того же типа.</li><li><b>Группы:</b> Ctrl + 1…9 запоминает выбор (если браузер перехватывает сочетание, используйте Shift + 1…9). Цифра вызывает группу; повторное нажатие переносит камеру.</li><li><b>ПКМ:</b> приказ по цели; для штаба и мастерской на земле задаёт точку сбора. Shift добавляет приказ в очередь.</li><li><b>F</b> выбирает движение с атакой, <b>P</b> патруль, <b>Q</b> остановку, <b>H</b> удержание позиции; <b>I</b> выбирает простаивающего рабочего.</li><li><b>Пробел:</b> пауза. <b>Esc:</b> отмена выбора приказа или открытие меню матча.</li></ul>`;

@@ -1,12 +1,13 @@
-"""Seeded basins, passes and deposits. Version 1 uses only integer random draws."""
+"""Frontier v2: a watershed, independently seeded starts and connected resource seams."""
 
 from functools import lru_cache
 from random import Random
 
+from .balance import DEPOSITS, TREE_YIELDS
 from .grid import grid
 from .terrain import Terrain
 
-GENERATOR = 1
+GENERATOR = 2
 
 
 def flood(geo, home, blocked):
@@ -23,10 +24,35 @@ def flood(geo, home, blocked):
     return reached
 
 
+def opening(geo, home, blocked, resources):
+    """Shortest walking distances to a work tile and the second distinct way out."""
+    queue = [(home, 0)]
+    visited = {home}
+    exits, distances = {}, {}
+    x, y = geo.point(home)
+    for p, steps in queue:
+        if geo.dist(p, home) >= 14:
+            dx, dy = p % geo.size - x, p // geo.size - y
+            direction = ("E" if dx > 0 else "W") if abs(dx) > abs(dy) else ("N" if dy < 0 else "S")
+            exits.setdefault(direction, steps)
+            continue
+        if steps > 18:
+            continue
+        for q in geo.adj[p]:
+            if q in resources:
+                distances.setdefault(resources[q], steps)
+            if q not in visited and q not in blocked:
+                visited.add(q)
+                queue.append((q, steps + 1))
+    distances["exit"] = sorted(exits.values())[1] if len(exits) >= 2 else 999
+    return distances
+
+
 def validate(board: Terrain):
-    """Check traversable approaches to all bases and deposits, not just straight-line distance."""
+    """Require actual walkable approaches, including the landing of each crossing."""
     geo = grid(board.size)
-    blocked = board.walls | set(board.homes) | {p for _, p, _ in board.nodes}
+    resources = {p: k for k, p, _ in board.nodes}
+    blocked = board.walls | set(board.homes) | resources.keys()
     if len(blocked) != len(board.walls) + len(board.homes) + len(board.nodes):
         return False
     approaches = [set(geo.adj[p]) - blocked for p in board.homes]
@@ -35,97 +61,167 @@ def validate(board: Terrain):
     reached = flood(geo, board.homes[0], blocked)
     if len(reached) + len(blocked) != geo.count:
         return False
-    if any(not entry <= reached for entry in approaches):
+    if not board.lakes or not board.river or not board.crossings:
         return False
-    if any(not any(q in reached for q in geo.adj[p]) for _, p, _ in board.nodes):
+    if not set(board.bridges) <= reached:
         return False
-    for kind in ("ore", "crystal"):
-        distances = []
-        for home in board.homes:
-            candidates = [p for k, p, _ in board.nodes if k == kind and geo.dist(home, p) <= 12]
-            paths = [geo.route(home, p, blocked, adjacent=True) for p in candidates]
-            reachable = [len(path) for path in paths if path is not None]
-            if not reachable or min(reachable) > 10:
-                return False
-            distances.append(min(reachable))
-        if max(distances) - min(distances) > 1:
+    if any(not any(q in reached for q in geo.adj[p]) for p in resources):
+        return False
+    costs = [opening(geo, home, blocked, resources) for home in board.homes]
+    for kind in (*DEPOSITS, "exit"):
+        distances = [entry.get(kind, 999) for entry in costs]
+        if max(distances) > (18 if kind == "exit" else 10):
+            return False
+        if max(distances) - min(distances) > (2 if kind == "exit" else 1):
             return False
     return True
 
 
+def watershed(geo, homes, rng):
+    n = geo.size
+    # Row spans overlap even through bends. The river continues *under* bridges.
+    count = 3 if n == 128 else 5
+    gates = [((2 * i + 1) * n) // (2 * count) + rng.randint(-7, 7) for i in range(count)]
+    river, bridges, banks, centers = set(), set(), set(), []
+    x, offset = n // 2, 0
+    width = rng.randint(2, 3)
+    for y in range(n):
+        if y % 9 == 0:
+            offset = rng.randint(-n // 9, n // 9)
+        if y % 7 == 0:
+            width = rng.randint(2, 3)
+        if all(abs(y - g) > 3 for g in gates):
+            x += (x < n // 2 + offset) - (x > n // 2 + offset)
+        strip = {geo.cell(i, y) for i in range(x - width, x + width + 1)}
+        river.update(strip)
+        if y in gates:
+            centers.append(geo.cell(x, y))
+        if any(-2 <= y - g <= 1 for g in gates):
+            bridges.update(strip)
+            banks.update(geo.cell(i, y) for i in range(x - 6, x + 7))
+    lakes = set()
+
+    def pool(cx, cy, r):
+        # Unions of touching basins make coves, never isolated pixels of water.
+        dx, dy = rng.choice(((1, 0), (0, 1), (-1, 0), (0, -1)))
+        water = set()
+        for i in range(3):
+            radius = max(2, r - i)
+            a, b = cx + i * (r // 2) * dx, cy + i * (r // 2) * dy
+            if min(a, b, n - 1 - a, n - 1 - b) <= radius:
+                return
+            for x in range(-radius, radius + 1):
+                for y in range(-radius, radius + 1):
+                    if x * x + y * y <= radius * radius + rng.randrange(radius):
+                        water.add(geo.cell(a + x, b + y))
+        if any(geo.dist(h, p) < 11 for h in homes for p in water):
+            return
+        if any(q in river or q in banks for p in water for q in geo.adj[p]):
+            return
+        lakes.update(water)
+
+    for h in homes:
+        x, y = geo.point(h)
+        # Some openings overlook water; the facing and shoreline vary by start.
+        pool(x + rng.randint(-5, 5), y + rng.choice((-15, 15)), 4)
+    for _ in range(n // 10):
+        pool(rng.randrange(8, n - 8), rng.randrange(8, n - 8), rng.randint(3, 8))
+    return river, lakes, bridges, centers, banks
+
+
 def candidate(seed, attempt, layout):
-    four = layout != "duel"
-    n = 256 if four else 128
+    n = 128 if layout == "duel" else 256
     geo = grid(n)
     salt = {"duel": 0, "ffa": 1, "teams": 2}[layout]
     rng = Random((seed << 16) | (GENERATOR << 8) | (salt << 6) | attempt)
-    mid = n // 2
-    if four:
-        hx, hy = rng.randint(69, 78), rng.randint(69, 78)
-    else:
-        hx, hy = rng.randint(15, 23), rng.randint(54, 72)
-    height = mid if four else n
-
-    def reflect(p):
-        x, y = geo.point(p)
-        yield p
-        yield geo.mirror(p)
-        if four:
-            yield geo.cell(x, n - 1 - y)
-            yield geo.cell(n - 1 - x, n - 1 - y)
-
-    homes = tuple(reflect(geo.cell(hx, hy)))
-    gates = (hy - rng.randint(7, 17), hy + rng.randint(7, 17))
-    walls = set()
-    # Broad, stepped outcrops; a winding central spine with two principal passes.
-    for _ in range(98 if four else 49):
-        x, y = rng.randrange(mid), rng.randrange(height)
+    # Choose one start independently in each region. No copied quadrant or reflected features.
+    homes = tuple(
+        geo.cell(
+            rng.randint(18, 30) if n == 128 and i == 0 else
+            rng.randint(97, 109) if n == 128 else
+            rng.randint(59, 79) if i % 2 == 0 else rng.randint(176, 196),
+            rng.randint(45, 82) if n == 128 else
+            rng.randint(59, 79) if i < 2 else rng.randint(176, 196),
+        )
+        for i in range(2 if n == 128 else 4)
+    )
+    river, lakes, bridges, centers, banks = watershed(geo, homes, rng)
+    slopes = set()
+    for _ in range(n * n // 330):
+        center = rng.randrange(geo.count)
         radius = rng.randint(2, 6)
-        for p in geo.around(geo.cell(x, y), radius):
-            if geo.dist(p, geo.cell(x, y)) < radius or rng.randrange(3):
-                walls.add(p)
-    for y in range(height):
-        if min(abs(y - g) for g in gates) > 4 and abs(y - 14) > 3 and abs(y - n + 15) > 3:
-            walls.update(geo.cell(mid - 1 - dx, y) for dx in range(rng.randint(1, 3)))
-    # Reserve the opening, two roads and the first work sites before placing deposits.
-    walls.difference_update(geo.around(homes[0], 13))
-    for gate in gates:
-        for x in range(hx, mid + 1):
-            y = hy + (gate - hy) * (x - hx) // (mid - hx)
-            walls.difference_update(geo.around(geo.cell(x, y), 3))
-    if four:
-        # A second pair of corridors links the northern and southern starts.
-        for gate in (hx - rng.randint(7, 17), hx + rng.randint(7, 17)):
-            for y in range(hy, mid + 1):
-                x = hx + (gate - hx) * (y - hy) // (mid - hy)
-                walls.difference_update(geo.around(geo.cell(x, y), 3))
-    walls = {q for p in walls if p % n < mid and p // n < height for q in reflect(p)}
+        for p in geo.around(center, radius):
+            if geo.dist(p, center) < radius or rng.randrange(3):
+                slopes.add(p)
+    openings = {p for h in homes for p in geo.around(h, 13)}
+    slopes.difference_update(openings, banks, lakes, river)
+    walls = slopes | lakes | (river - bridges)
     nodes = []
-    occupied = walls | set(homes)
+    occupied = walls | banks | set(homes)
 
-    def cluster(x, y, near=False):
-        for kind, dx, dy in (("ore", 0, 0), ("crystal", 1, 1)):
-            amount = (430 if kind == "ore" else 285) if near else 850
-            p = geo.cell(x + dx, y + dy)
-            for site in reflect(p):
-                nodes.append((kind, site, amount))
-                occupied.add(site)
+    def vein(kind, start, dx, dy, sign, length, near=False):
+        # A bending, ragged spine. Each new column touches the previous one;
+        # at most two tiles per column keeps an exposed working face on each.
+        x, y = geo.point(start)
+        tiles, bend = [], 0
+        for i in range(length):
+            edge = bend + rng.choice((-1, 0, 1)) if i else 1
+            if near:
+                edge = max(0, min(2, edge))
+            for j in range(min(bend, edge), max(bend, edge) + 1):
+                a, b = x + dx * i - dy * sign * j, y + dy * i + dx * sign * j
+                if not 1 <= a < n - 1 or not 1 <= b < n - 1:
+                    return False
+                p = geo.cell(a, b)
+                if any(p + shift in occupied for shift in (-n-1, -n, -n+1, -1, 0, 1, n-1, n, n+1)):
+                    return False
+                if not near and p in openings:
+                    return False
+                tiles.append(p)
+            bend = edge
+        stock = {"ore": 270, "crystal": 190, "gold": 85, "wood": TREE_YIELDS}[kind]
+        nodes.extend((kind, p, stock) for p in tiles)
+        occupied.update(tiles)
+        return True
 
-    cluster(hx + 5, hy - 3, True)
-    cluster(hx + 5, hy + 3, True)
-    for i in range(10):
-        for _ in range(100):
-            x = rng.randint(hx + 9, hx + 18) if i < 2 else rng.randint(3, mid - 5)
-            y = hy + rng.randint(-6, 6) if i < 2 else rng.randint(3, height - 5)
-            p = geo.cell(x, y)
-            if geo.dist(homes[0], p) > 10 and occupied.isdisjoint(geo.around(p, 3)):
-                cluster(x, y)
+    directions = [(1, 0), (-1, 0), (0, -1), (0, 1)]
+    for h in homes:
+        hx, hy = geo.point(h)
+        rng.shuffle(directions)
+        for (dx, dy), kind in zip(directions, DEPOSITS):
+            length = {"ore": 3, "crystal": 2, "gold": 2, "wood": 5}[kind]
+            for _ in range(12):
+                # Vary the approach angle without changing the walking budget.
+                sign = rng.choice((-1, 1))
+                offset = rng.randint(0, 2)
+                distance = (7 if kind != "gold" else 8) - offset
+                start = geo.cell(hx + dx * distance - dy * sign * offset,
+                                 hy + dy * distance + dx * sign * offset)
+                if vein(kind, start, dx, dy, sign, length, True):
+                    break
+        for kind in DEPOSITS:
+            for _ in range(30):
+                dx, dy = rng.choice(directions)
+                a, b = rng.randint(14, 21), rng.randint(-10, 10)
+                x, y = hx + a * dx - b * dy, hy + a * dy + b * dx
+                if 0 < x < n - 1 and 0 < y < n - 1:
+                    if vein(kind, geo.cell(x, y), dx, dy, 1, rng.randint(3, 6)):
+                        break
+    for _ in range(n * n // 265):
+        kind = rng.choice(("wood", "wood", "wood", "ore", "crystal", "gold"))
+        length = rng.randint(4, 9) if kind == "wood" else rng.randint(2, 5)
+        for _ in range(10):
+            dx, dy = rng.choice(directions)
+            if vein(kind, rng.randrange(geo.count), dx, dy, rng.choice((-1, 1)), length):
                 break
-    # Smooth any enclosed pockets left by overlapping ridges. A detached start
-    # or deposit still invalidates the candidate below; no resources are removed.
-    reached = flood(geo, homes[0], occupied)
-    walls.update(p for p in range(geo.count) if p not in occupied and p not in reached)
-    return Terrain(frozenset(walls), tuple(nodes), gates, homes, n, GENERATOR, attempt)
+    blocked = walls | set(homes) | {p for _, p, _ in nodes}
+    reached = flood(geo, homes[0], blocked)
+    walls.update(p for p in range(geo.count) if p not in blocked and p not in reached)
+    return Terrain(
+        frozenset(walls), tuple(nodes), tuple(p // n for p in centers[:2]), homes, n,
+        GENERATOR, attempt, tuple(sorted(river)), tuple(sorted(lakes)), tuple(sorted(bridges)),
+        tuple(centers),
+    )
 
 
 @lru_cache(maxsize=6)

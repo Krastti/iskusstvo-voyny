@@ -24,7 +24,9 @@ def run(settings):
     while not game.result:
         requests = []
         if game.tick % game.hz == 0:
-            assert len({o.pos for o in game.objects.values()}) == len(game.objects)
+            # A felled tree has no footprint; a worker or building may be on its cell.
+            on_map = [o for o in game.objects.values() if o.kind != "wood" or o.hp]
+            assert len({o.pos for o in on_map}) == len(on_map)
             if game.tick % (3 * game.hz) == 0:
                 snapshots = (snapshots + [game.dump()])[-2:]
             if mode == "play" and 0 not in game.eliminated:
@@ -64,6 +66,9 @@ def run(settings):
         game.stops,
         sum(not e["ok"] for e in game.log),
         "/".join(str(t.stats["produced"]) for t in game.teams),
+        "/".join(str(t.stats["wood"]) for t in game.teams),
+        "/".join(str(t.stats["gold"]) for t in game.teams),
+        sum(e["data"]["action"] == "trade" and e["ok"] for e in game.log),
     ]
     return row, snapshots[0]
 
@@ -92,6 +97,9 @@ def main():
             "stops",
             "rejections",
             "trained",
+            "wood",
+            "gold",
+            "trades",
         ]
     )
     db = Store(str(args.db)) if args.db else None

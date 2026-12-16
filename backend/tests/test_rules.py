@@ -260,6 +260,7 @@ def test_occupied_target_and_queue_then_hold():
 
 def test_damage_cooldown_support_and_upgrades():
     g = game_without_ai()
+    g.tick = g.truce_until
     a = g.spawn("guard", 0, cell(20, 20))
     b = g.spawn("runner", 1, cell(21, 20))
     m = g.spawn("medic", 0, cell(18, 21))
@@ -291,6 +292,7 @@ def test_invalid_options(invalid):
 def test_squad_tradeoff_under_supply_and_budget_limits():
     def survivors(guards):
         g = game_without_ai()
+        g.tick = g.truce_until
         for u in list(g.objects.values()):
             if u.kind != "hq":
                 g.remove(u)

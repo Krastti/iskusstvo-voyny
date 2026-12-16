@@ -79,7 +79,8 @@ def test_invalid_requests_and_observer_is_read_only(database):
         assert initial["fog"] == "2" * 4096
         assert request(ws, "command", command={"action": "stop", "ids": [4]}, ok=False)
         assert request(ws, "surrender", ok=False)
-        assert request(ws, "speed", speed=4, ok=False)
+        assert request(ws, "speed", speed=4)["speed"] == 4
+        assert request(ws, "speed", speed=8, ok=False)
         assert request(ws, "load", slot="does-not-exist", ok=False)
         assert request(ws, "pause", paused=True)["paused"]
 
@@ -131,6 +132,35 @@ def test_long_pause_does_not_accumulate_elapsed_ticks(database, monkeypatch):
         session.handle({"type": "pause", "paused": False})
         assert asyncio.run(session.advance()) == pytest.approx(0.1)
         assert session.game.tick == 0
+    finally:
+        app.state.owner = None
+        app.state.store.close()
+
+
+@pytest.mark.parametrize(("speed", "seconds"), [(1, 120), (4, 30)])
+def test_two_minute_clock_at_normal_and_fourfold_speed(database, monkeypatch, speed, seconds):
+    import asyncio
+    import app.main as module
+
+    class Sink:
+        async def send_json(self, message):
+            self.state = message
+
+    t = [1000.0]
+    monkeypatch.setattr(module, "monotonic", lambda: t[0])
+    app.state.store = Store(database)
+    app.state.owner = None
+    try:
+        session = module.Session(Sink())
+        session.handle({"type": "start", "options": {"map": "frontier"}})
+        session.handle({"type": "speed", "speed": speed})
+        t[0] += seconds - 1
+        asyncio.run(session.advance())
+        assert session.game.truce
+        t[0] += 1
+        asyncio.run(session.advance())
+        assert session.game.tick == session.socket.state["truceUntil"] == 1200
+        assert not session.game.truce
     finally:
         app.state.owner = None
         app.state.store.close()

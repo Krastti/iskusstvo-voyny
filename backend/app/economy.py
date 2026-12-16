@@ -1,6 +1,7 @@
 """Construction, fabrication and a finite resource cycle. No browser dependencies."""
 
 from .balance import (
+    DEPOSITS,
     FORTRESS_HP,
     HARVEST_SECONDS,
     MATERIALS,
@@ -14,9 +15,28 @@ from .balance import (
 from .grid import bit
 
 
+def regrow(game):
+    """Retry on game seconds. Count only cardinal neighbours alive before this pass."""
+    due = [key for key, tick in game.saplings.items() if tick <= game.tick]
+    if not due:
+        return
+    occupied = {obj.pos for obj in game.actors.values()}
+    alive = {p for p, obj in game.resources.items() if obj.kind == "wood" and obj.hp}
+    for key in due:
+        tree = game.objects[int(key)]
+        p = tree.pos
+        if (p not in occupied and sum(q in alive for q in game.geo.adj[p]) >= 2
+                and game.geo.preserves_access(p, game.blocks)):
+            tree.hp = tree.max_hp
+            game.blocks.add(p)
+            del game.saplings[key]
+        else:
+            game.saplings[key] = game.tick + game.hz
+
+
 def produce(game):
-    occupied = {u.pos for u in game.objects.values()} | game.board.walls
-    for factory in list(game.objects.values()):
+    occupied = None
+    for factory in list(game.actors.values()):
         if not factory.queue or factory.remaining:
             continue
         job = factory.queue[0]
@@ -35,6 +55,8 @@ def produce(game):
                         hq.hp += FORTRESS_HP
                         hq.max_hp += FORTRESS_HP
         else:
+            if occupied is None:
+                occupied = {u.pos for u in game.actors.values()} | game.blocks
             points = [p for p in game.geo.adj[factory.pos] if p not in occupied]
             # Do not silently drop a paid-for unit or teleport it through a ring.
             if not points:
@@ -68,11 +90,9 @@ def closest_depot(game, worker):
 def deposit(game, worker):
     side = game.teams[worker.side]
     kind, count = worker.cargo["kind"], worker.cargo["amount"]
-    ore, crystal = (count, 0) if kind == "ore" else (0, count)
-    side.ore += ore
-    side.crystal += crystal
+    setattr(side, kind, getattr(side, kind) + count)
     side.stats[kind] += count
-    side.deliveries.append([game.tick, ore, crystal])
+    side.deliveries.append([game.tick, *(count if k == kind else 0 for k in DEPOSITS)])
     while side.deliveries and side.deliveries[0][0] <= game.tick - 60 * game.hz:
         side.deliveries.pop(0)
     worker.cargo = {}
@@ -104,7 +124,7 @@ def service(game, worker):
             # Switch locally only. Do not query hidden stock or cross the world blindly.
             alternatives = [
                 u
-                for u in game.objects.values()
+                for u in game.resources.values()
                 if u.kind == target.kind
                 and bit(u.pos) & game.eyes[worker.side]
                 and u.hp
@@ -118,20 +138,26 @@ def service(game, worker):
             return
         worker.work += 1
         if worker.work >= HARVEST_SECONDS * game.hz:
-            count = min(target.hp, PACK + TOOL_BONUS * ("tools" in team.upgrades))
+            pack = PACK + TOOL_BONUS * ("tools" in team.upgrades)
+            # Tree stock is measured in completed loads, not in units of wood.
+            count = pack if target.kind == "wood" else min(target.hp, pack)
             worker.cargo = dict(kind=target.kind, amount=count)
             worker.work = 0
-            target.hp -= count
+            target.hp -= 1 if target.kind == "wood" else count
             if not target.hp:
+                if target.kind == "wood":
+                    game.blocks.remove(target.pos)
+                    game.saplings[str(target.id)] = game.tick + game.regrow_seconds * game.hz
                 for s in range(len(game.teams)):
                     if bit(target.pos) & game.eyes[s]:
                         game.notice(s, "Источник истощён: " + MATERIALS[target.kind], target.pos)
         return
     if action == "build" and target.remaining:
         duration = PRODUCTS[target.kind].seconds * game.hz
-        target.remaining -= 1
+        before = target.remaining
+        target.remaining = max(0, before - (2 if "carpentry" in team.upgrades else 1))
         gain = target.max_hp * 4 // 5
-        target.hp += (target.remaining + 1) * gain // duration - target.remaining * gain // duration
+        target.hp += before * gain // duration - target.remaining * gain // duration
         if not target.remaining:
             target.hp = min(target.hp, target.max_hp)
             team.stats["buildings"] += 1
@@ -143,7 +169,7 @@ def service(game, worker):
         worker.work += 1
         if worker.work >= game.hz:
             if team.ore < REPAIR_COST:
-                game.notice(worker.side, "Нет руды для ремонта", worker.pos)
+                game.notice(worker.side, "Нет железа для ремонта", worker.pos)
                 worker.finish()
                 return
             team.ore -= REPAIR_COST

@@ -61,8 +61,8 @@ class Grid:
                 span |= ((1 << (hi - lo + 1)) - 1) << self.cell(lo, y + j)
         return span
 
-    def route(self, start: int, end: int, blocked, adjacent=False, busy=None) -> list[int] | None:
-        """A*: [] means success; None is unreachable. Movers cost extra, not a hard wall."""
+    def route(self, start: int, end: int, blocked, adjacent=False, busy=None, *, budget=None) -> list[int] | None:
+        """A*: [] is success. Only speculative detours can have a search budget."""
         if not 0 <= end < self.count or (not adjacent and end in blocked and end != start):
             return None
         adj, dist = self.adj, self.dist
@@ -82,6 +82,8 @@ class Grid:
                     path.append(p)
                     p = links[p]
                 return path[::-1]
+            if budget is not None and len(links) >= budget:
+                return None
             for q in adj[p]:
                 if q in blocked:
                     continue

@@ -23,6 +23,10 @@ class Terrain:
     size: int = SIZE
     version: int = 0
     attempt: int = 0
+    river: tuple[int, ...] = ()
+    lakes: tuple[int, ...] = ()
+    bridges: tuple[int, ...] = ()
+    crossings: tuple[int, ...] = ()
 
     def snapshot(self):
         return dict(vars(self), walls=sorted(self.walls))
@@ -36,6 +40,7 @@ class Terrain:
                 nodes=tuple(map(tuple, data["nodes"])),
                 homes=tuple(data["homes"]),
                 gates=tuple(data["gates"]),
+                **{k: tuple(data.get(k, ())) for k in ("river", "lakes", "bridges", "crossings")},
             )
         )
 

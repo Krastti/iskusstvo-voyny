@@ -123,8 +123,8 @@ class Session:
                 self.preserve()
         elif kind == "speed":
             require(
-                type(data.get("speed")) in (float, int) and data["speed"] in (0.5, 1, 2),
-                "Поддерживается скорость 0,5×, 1× или 2×",
+                type(data.get("speed")) in (float, int) and data["speed"] in (0.5, 1, 2, 4),
+                "Поддерживается скорость 0,5×, 1×, 2× или 4×",
             )
             game.speed = data["speed"]
         else:

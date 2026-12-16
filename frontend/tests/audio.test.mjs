@@ -34,3 +34,29 @@ test("Never replay old construction, pause, hidden events or a loaded result", (
   assert.deepEqual(cues(done, done), []);
   assert.deepEqual(cues(undefined, done), []);
 });
+
+import { ambienceAt } from "../src/audio.ts";
+const coast = {
+  size: 32, fog: "2".repeat(1024), river: [330], lakes: [820],
+  entities: [{ kind: "wood", pos: [6, 10], hp: 3 }],
+};
+
+test("Camera fades water in from either shoreline; multiple cells do not sum", () => {
+  const positions = [0, 1, 4, 7, 10].map(x => ambienceAt(coast, [x, 10], 8).water);
+  assert.ok(positions.every((p, i) => !i || p > positions[i - 1]));
+  const peak = positions.at(-1);
+  assert.ok(ambienceAt(coast, [10, 10], 24).water < peak);
+  assert.equal(ambienceAt(coast, [20, 25], 8).water, peak);
+  assert.equal(ambienceAt({ ...coast, lakes: Array(50).fill(330) }, [10, 10], 8).water, peak);
+  assert.equal(ambienceAt(coast, [31, 0], 5).water, 0);
+});
+
+test("No unexplored water or sound from an unseen forest", () => {
+  const near = ambienceAt(coast, [6, 10], 7);
+  assert.ok(near.trees > 0 && near.water > 0);
+  const hidden = ambienceAt({ ...coast, fog: "0".repeat(1024) }, [6, 10], 7);
+  assert.deepEqual(hidden, { water: 0, trees: 0, wind: .6 });
+  const known = ambienceAt({ ...coast, fog: "1".repeat(1024) }, [6, 10], 7);
+  assert.equal(known.trees, 0);
+  assert.equal(known.water, near.water);
+});

@@ -1,0 +1,13 @@
+mode,layout,seed,size,version,attempt,profiles,ticks,winner,end,stops,rejections,trained,wood,gold,trades
+watch,duel,42,128,2,0,kite/forge,10848,1,hq,4,0,62/47,58/28,41/21,2
+watch,duel,91,128,2,0,forge/kite,6938,0,hq,0,0,33/38,28/88,21/21,2
+watch,ffa,42,256,2,0,kite/forge/spark/bastion,18000,0,clock,18,0,100/34/47/92,28/114/28/28,21/21/41/91,10
+watch,ffa,91,256,2,0,forge/kite/bastion/spark,18000,2,clock,9,0,88/76/79/88,178/108/28/28,71/21/21/91,17
+watch,teams,42,256,2,0,kite/forge/spark/bastion,15907,1,hq,16,0,69/88/82/75,88/28/28/158,21/185/125/41,27
+watch,teams,91,256,2,0,forge/kite/bastion/spark,13492,0,hq,10,0,64/43/68/63,76/118/58/98,21/21/21/41,10
+play,duel,42,128,2,0,kite/forge,10848,1,hq,4,0,62/47,58/28,41/21,2
+play,duel,91,128,2,0,forge/kite,6938,0,hq,0,0,33/38,28/88,21/21,2
+play,ffa,42,256,2,0,kite/forge/spark/bastion,18000,0,clock,18,0,100/34/47/92,28/114/28/28,21/21/41/91,10
+play,ffa,91,256,2,0,forge/kite/bastion/spark,18000,3,clock,13,0,91/71/79/89,268/108/28/28,21/21/21/81,17
+play,teams,42,256,2,0,kite/forge/spark/bastion,15907,1,hq,16,0,69/88/82/75,88/28/28/158,21/185/125/41,27
+play,teams,91,256,2,0,forge/kite/bastion/spark,13492,0,hq,10,0,64/43/68/63,76/118/58/98,21/21/21/41,10

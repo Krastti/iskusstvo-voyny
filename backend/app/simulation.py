@@ -5,9 +5,12 @@ import json
 
 from pydantic import ValidationError
 
-from .balance import DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS, VERSION
+from .balance import (
+    DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS,
+    REGROW_SECONDS, TRUCE_SECONDS, VERSION,
+)
 from .brain import Commander
-from .economy import produce
+from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
 from .model import Command, Entity, Options, Team, public_world, vision
 from .orders import Refused, execute
@@ -21,6 +24,9 @@ class Game:
         self.options = Options.model_validate(options or {})
         self.hz = self.options.hz
         self.tick = 0
+        self.truce_until = 0 if self.options.scenario else TRUCE_SECONDS * self.hz
+        self.regrow_seconds = REGROW_SECONDS
+        self.saplings = {}
         self.paused = False
         self.speed = 1
         self.result = None
@@ -42,6 +48,10 @@ class Game:
         self.stops = 0
         self.alerts = [0] * n
         self.objects = {}
+        self.actors = {}
+        self.resources = {}
+        self._source_mask = 0
+        self._visible_nodes = {}
         self.blocks = set(self.board.walls)
         self.next_ids = list(range(1, n + 2))
         other = "spark" if self.options.opponent == "bastion" else "bastion"
@@ -100,34 +110,72 @@ class Game:
         if building:
             obj.remaining = PRODUCTS[kind].seconds * self.hz
             obj.hp -= obj.max_hp * 4 // 5
-        self.objects[obj.id] = obj
-        if not obj.unit:
-            self.blocks.add(pos)
+        self.index(obj)
         return obj
+
+    def index(self, obj):
+        self.objects[obj.id] = obj
+        if obj.side < 0:
+            self.resources[obj.pos] = obj
+            self._source_mask |= bit(obj.pos)
+            self._visible_nodes.clear()
+        else:
+            self.actors[obj.id] = obj
+        if not obj.unit and not (obj.kind == "wood" and not obj.hp):
+            self.blocks.add(obj.pos)
 
     def remove(self, obj):
         del self.objects[obj.id]
-        if not obj.unit:
+        if obj.side < 0:
+            del self.resources[obj.pos]
+            self._source_mask &= ~bit(obj.pos)
+            self._visible_nodes.clear()
+            self.saplings.pop(str(obj.id), None)
+            for team in self.teams:
+                team.nodes.pop(str(obj.id), None)
+        else:
+            del self.actors[obj.id]
+        if not obj.unit and not (obj.kind == "wood" and not obj.hp):
             self.blocks.remove(obj.pos)
 
     def own(self, side):
-        return [u for u in self.objects.values() if u.side == side]
+        return [u for u in self.actors.values() if u.side == side]
+
+    @property
+    def truce(self):
+        return self.tick < self.truce_until
 
     def known_blocks(self, side):
         eyes = self.eyes[side]
-        return self.board.walls | {
-            u.pos
-            for u in self.objects.values()
-            if not u.unit and (eyes & bit(u.pos) or str(u.id) in self.teams[side].nodes)
+        known = {
+            u.pos for u in self.actors.values() if not u.unit and eyes & bit(u.pos)
         }
+        for key, stock in self.teams[side].nodes.items():
+            obj = self.objects[int(key)]
+            if stock or obj.kind != "wood":
+                known.add(obj.pos)
+        return self.board.walls | known
 
     def observe(self):
-        self.eyes = vision(self.objects.values(), self.geo, self.alliances)
+        self.eyes = vision(self.actors.values(), self.geo, self.alliances)
         for s, team in enumerate(self.teams):
             team.explored |= self.eyes[s]
-            for obj in self.objects.values():
-                if obj.side == -1 and self.eyes[s] & bit(obj.pos):
-                    team.nodes[str(obj.id)] = obj.hp
+            alliance = self.alliances[s]
+            # Reuse the visible resource list until its membership changes.
+            # Mask intersections are word-parallel, independent of forest density.
+            visible = self.eyes[s] & self._source_mask
+            old, nodes = self._visible_nodes.get(alliance, (-1, []))
+            if old != visible:
+                nodes = []
+                remaining = visible
+                while remaining:
+                    p = remaining.bit_length() - 1
+                    obj = self.resources[p]
+                    nodes.append((str(obj.id), obj))
+                    remaining ^= bit(p)
+                self._visible_nodes[alliance] = (visible, nodes)
+            for key, obj in nodes:
+                team.nodes[key] = obj.hp
 
     def notice(self, side, text, pos=None, *, cue=None):
         for s in range(len(self.teams)):
@@ -206,17 +254,21 @@ class Game:
                     )
                 team.goal, team.reason = goal, reason
         self.rng = (1664525 * self.rng + 1013904223) & 0xFFFFFFFF
+        if self.saplings:
+            regrow(self)
         produce(self)
         engaged, effects = contacts(self)
         movement(self, engaged)
         resolve_contacts(self, effects)
         self.tick += 1
+        if self.tick == self.truce_until:
+            self.notice(-1, "Перемирие закончилось. Атака доступна")
         self.observe()
         self.finish_if_needed()
         return answers
 
     def finish_if_needed(self):
-        bases = {u.side for u in self.objects.values() if u.kind == "hq" and not u.remaining}
+        bases = {u.side for u in self.actors.values() if u.kind == "hq" and not u.remaining}
         alive = {self.alliances[s] for s in bases}
         if self.options.layout == "ffa":
             for s, team in enumerate(self.teams):
@@ -259,13 +311,18 @@ class Game:
     def dump(self):
         """Versioned JSON, never pickle. Derived geometry/visibility are rebuilt."""
         state = vars(self).copy()
-        for key in ("board", "geo", "blocks", "eyes", "handled"):
+        for key in ("board", "geo", "blocks", "eyes", "handled", "actors", "resources",
+                    "_source_mask", "_visible_nodes"):
             state.pop(key)
         state.update(
             version=VERSION,
             board=self.board.snapshot(),
             options=self.options.model_dump(),
-            objects=[vars(o) for o in self.objects.values()],
+            objects=[
+                vars(o) if o.side >= 0 else
+                dict(id=o.id, kind=o.kind, side=-1, pos=o.pos, hp=o.hp, max_hp=o.max_hp)
+                for o in self.objects.values()
+            ],
             teams=[dict(vars(t), explored=hex(t.explored)) for t in self.teams],
         )
         return json.dumps(state, separators=(",", ":"), ensure_ascii=False)
@@ -274,19 +331,30 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", VERSION):
+        if version not in ("local-1", "local-2", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
-        board = Terrain.load(fields.pop("board")) if version == VERSION else None
+        board = Terrain.load(fields.pop("board")) if version != "local-1" else None
         game = cls(fields.pop("options"), board=board)
-        game.objects = {data["id"]: Entity(**data) for data in fields.pop("objects")}
+        game.objects.clear()
+        game.actors.clear()
+        game.resources.clear()
+        game._source_mask = 0
+        game._visible_nodes.clear()
+        game.blocks = set(game.board.walls)
+        for data in fields.pop("objects"):
+            game.index(Entity(**data))
         teams = fields.pop("teams")
-        if version == VERSION:
+        # A match already in progress on older rules must not suddenly stop.
+        fields.setdefault("truce_until", 0)
+        for team in teams:
+            team["stats"].setdefault("wood", 0)
+            team["stats"].setdefault("gold", 0)
+        if version != "local-1":
             for team in teams:
                 team["explored"] = int(team["explored"], 16)
         game.teams = [Team(**data) for data in teams]
         vars(game).update(fields)
-        game.blocks = set(game.board.walls) | {u.pos for u in game.objects.values() if not u.unit}
         game.handled = {(entry["side"], entry["id"]) for entry in game.log}
         game.observe()
         return game
@@ -294,6 +362,8 @@ class Game:
     def replay(self):
         """Reissue player requests at their original ticks. AI is recomputed, not trusted."""
         copy = Game(self.options.model_dump(), board=self.board)
+        copy.truce_until = self.truce_until
+        copy.regrow_seconds = self.regrow_seconds
         timeline = defaultdict(list)
         if self.options.mode == "play":
             for entry in self.log:
