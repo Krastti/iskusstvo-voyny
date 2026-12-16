@@ -1,6 +1,7 @@
 import "./style.css";
 import { menu, game, help } from "./layout";
 import { audio } from "./audio";
+import { icon } from "./icons";
 import { blazon, generals, layouts, profileFor, recruitForm, recruitOptions, sideColors, updateRecruit } from "./match-ui";
 import { Battlefield } from "./scene";
 import type {
@@ -11,6 +12,9 @@ import type {
   Order,
   Point,
   Product,
+  Resource,
+  Team,
+  Upgrade,
   Request,
   Response,
   Rules,
@@ -37,8 +41,10 @@ const names = {
   ridge: "Гребень",
   spark: "Искра",
   bastion: "Бастион",
-  ore: "Руда",
-  crystal: "Кристалл",
+  ore: "Железо",
+  wood: "Древесина",
+  gold: "Золото",
+  crystal: "Кристаллы",
 };
 const clock = (s: number) =>
   Math.floor(s / 60) + ":" + String(Math.floor(s % 60)).padStart(2, "0");
@@ -46,11 +52,19 @@ const builds: Building[] = ["hq", "depot", "house", "factory", "lab"];
 const mobile = (e: Entity) =>
   e.side >= 0 && !builds.includes(e.kind as Building);
 const queues: Record<string, Product[]> = {
-  hq: ["worker", "fortify"],
+  hq: ["worker", "fortify", "carpentry", "carts"],
   factory: ["scout", "guard", "runner", "medic", "heavy"],
   lab: ["armor", "power", "tools"],
 };
-const upgrades = ["fortify", "armor", "tools", "power"];
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts"]);
+const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
+const materials: Resource[] = ["ore", "crystal", "wood", "gold"];
+const available = (s: State) => s.generator >= 2 ? materials : materials.slice(0, 2);
+const truce = (s: State) => s.tick < s.truceUntil;
+const stock = (k: Resource, amount: number, title = false) =>
+  `<span class="material ${k}" title="${names[k]}">${icon(k)}${title ? names[k] + " " : ""}${amount}</span>`;
+const loadColor = {ore: "#d0effe", crystal: "#cb91ff", wood: "#83bc4c", gold: "#ffbf22"};
+
 const session = "rts.match",
   diag = new URLSearchParams(location.search).has("diagnostics");
 let ws: WebSocket,
@@ -288,7 +302,7 @@ function aiLog() {
     "aiLog",
     `<h2>Решения ИИ</h2><div class="general-grid log-generals">${s.teams.map((t, i) => {
         const p = profileFor(s.options, i), g = generals[p];
-        return `<article class="general-card side${i}"><strong>${blazon(p)} ${esc(t?.name ?? g.name)} · ${g.motto}</strong><div class="general-text"><span>${g.strength} ${g.weakness} ${g.reaction}</span></div></article>`;
+        return `<article class="general-card side${i}"><strong>${blazon(p)} ${i+1} · ${esc(t?.name ?? g.name)} · ${g.motto}</strong><div class="general-text"><span>${g.strength} ${g.weakness} ${g.reaction}</span></div></article>`;
       }).join("")}</div><p class="muted">Последние решения генералов. Нажмите на запись, чтобы перейти к месту события.</p><div class="save-list">${
       lines
         .map((n) =>
@@ -310,7 +324,7 @@ function resultDialog() {
     : "Победа: " + esc(s.teams.find((_, i) => s.alliances[i] === winner)?.name);
   open(
     "result",
-    `<h2>${title}</h2><p>${esc(reason)}</p>${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · <span class="ore">◆ ${t.stats.ore}</span> <span class="crystal">✦ ${t.stats.crystal}</span><br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions"><button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>${back}</div>`,
+    `<h2>${title}</h2><p>${esc(reason)}</p>${state.teams.map((t) => (t ? `<p><b>${esc(t.name)}</b> · ${available(s).map(k => stock(k,t.stats[k],true)).join(" ")}<br>Подготовлено: ${t.stats.produced} · Потери: ${t.stats.lost} · Здания: ${t.stats.buildings} · Очки: ${t.stats.score}</p>` : "")).join("")}<div class="dialog-actions"><button class="primary" data-ui="retry">Повторить с теми же условиями</button><button data-ui="leave">В главное меню</button>${back}</div>`,
   );
 }
 function canControl(s: State) {
@@ -339,56 +353,77 @@ function issue(action: Order, ids: number[], extra: Partial<Command> = {}) {
   );
 }
 function label(k: Entity["kind"] | Product) {
-  return k === "ore" || k === "crystal"
-    ? names[k]
-    : esc(rules?.products[k]?.label ?? k);
+  return k === "ore" || k === "crystal" || k === "wood" || k === "gold"
+    ? names[k] : esc(rules?.products[k]?.label ?? k);
 }
 function productButton(k: Product, e: Entity) {
   const p = rules.products[k];
-  if (!p || !state) return "";
-  const b = builds.includes(k as Building),
-    u = upgrades.includes(k),
-    t = state.teams[0];
+  if (!p || !state || (state.generator < 2 && (p.gold || p.wood))) return "";
+  const b = builds.includes(k as Building), u = isUpgrade(k), t = state.teams[0];
   if (!t) return "";
-  const reason =
-    e.progress < 1
-      ? "Здание строится"
-      : t.ore < p.ore || t.crystal < p.crystal
-        ? "Не хватает ресурсов"
-        : !b && e.queue.length >= rules.maxQueue
-          ? "Очередь заполнена"
-          : p.pop > 0 && t.pop + p.pop > t.cap
-            ? "Не хватает жилья"
-            : u &&
-                (t.upgrades.includes(k as never) ||
-                  state.entities.some(
-                    (i) => i.side === 0 && i.queue.some((q) => q.product === k),
-                  ))
-              ? "Уже исследуется или изучено"
-              : "";
-  return `<button data-product="${k}" title="${esc(p.description)}" ${reason ? "disabled" : ""} class="${build === k ? "armed" : ""}">${label(k)}<small><span class="ore">◆ ${p.ore}</span> <span class="crystal">✦ ${p.crystal}</span> · ${p.seconds} с</small>${reason ? `<small class="reason">${reason}</small>` : ""}</button>`;
+  const missing = materials.find(r => t[r] < p[r]);
+  const reason = e.progress < 1 ? "Стройка"
+    : u && (t.upgrades.includes(k) ||
+       state.entities.some(i => i.side === 0 && i.queue.some(q => q.product === k)))
+      ? t.upgrades.includes(k) ? "Изучено" : "В очереди"
+    : missing ? `${names[missing]}: ещё ${p[missing] - t[missing]}`
+    : !b && e.queue.length >= rules.maxQueue ? "Очередь заполнена"
+    : p.pop > 0 && t.pop + p.pop > t.cap ? "Нужно жильё" : "";
+  const price = materials.filter(r => p[r]).map(r => stock(r,p[r])).join(" ");
+  const seconds = b && t.upgrades.includes("carpentry") ? p.seconds / 2 : p.seconds;
+  return `<button data-product="${k}" title="${esc(p.description)}${reason ? " · " + reason : ""}"
+    ${reason ? "disabled" : ""} class="${build === k ? "armed" : ""}">
+    <b>${icon(k)} ${label(k)}</b><small>${price} · ${seconds} с</small>
+    ${reason ? `<small class="reason">${reason}</small>` : ""}</button>`;
+}
+function tradeButtons(s: State) {
+  if (s.generator < 2 || !s.teams[0]) return "";
+  return (["wood", "gold"] as const).map(k => {
+    const [cost, receive, amount] = rules.barter[k];
+    const short = cost - s.teams[0]![k];
+    return `<button data-trade="${k}" ${short>0?"disabled":""} title="Обменять ${names[k]} на ${names[receive]}">
+      <b>${icon("trade")} Обмен</b><small>${stock(k,cost,true)} → ${stock(receive,amount,true)}</small>
+      ${short>0?`<small class="reason">${names[k]}: ещё ${short}</small>`:""}</button>`;
+  }).join("");
+}
+function wallet(t:Team, i:number, s:State) {
+  const watch = spectator(s);
+  const items = available(s).map((k,j) => `<span class="wallet-item ${k}" title="${names[k]} · За минуту: +${t.income[j]}">
+    ${icon(k,watch ? 15:20)} <span>${watch ? "" : `<small>${names[k]}</small>`}<b>${t[k]}</b>${watch ? "" : `<small class="rate">+${t.income[j]}/м</small>`}</span></span>`);
+  return `<div class="team-stat">${watch ? `<b class="side${i}">${i+1} · ${esc(t.name)}</b>` : ""}
+      ${items.join("")}<span title="Население: занято / доступно">${icon("people")} ${t.pop}/${t.cap}</span>
+      ${canControl(s) && i === 0 ? `<button data-ui="idle" title="Выбрать свободного рабочего · I">${icon("worker")} Свободно: ${t.idle.length} <kbd>I</kbd></button>` : ""}</div>`;
+}
+function resourceDetails(e: Entity, s:State) {
+  const k = e.kind as Resource;
+  const known = s.fog[cell(e.pos)] === "2";
+  const amount = k === "wood" ? `Сборов осталось: ${e.hp} из ${e.maxHp}` : `Запас в клетке: ${e.hp} / ${e.maxHp}`;
+  const usage = {
+    wood: `Плотники в штабе или обмен на железо. Рост от ${s.regrowSeconds} с рядом с двумя деревьями.`,
+    gold: "Повозки в штабе или обмен на кристаллы на складе.",
+    ore: "Для строительства, найма и ремонта.",
+    crystal: "Для мастерской, найма и улучшений.",
+  }[k];
+  return `<h3 class="${k}">${icon(k,20)} ${k === "wood" ? "Дерево" : label(e.kind)}</h3>
+    <div>${known ? amount : "Последние данные · " + amount}</div>
+    <progress max="${e.maxHp}" value="${e.hp}"></progress><small>${usage}</small>`;
 }
 function render() {
   if (!state || !E("economy")) return;
   const s = state;
   E("economy").classList.toggle("economy-wide", s.teams.length > 2 && spectator(s));
-  html(
-    "economy",
-    s.teams
-      .map((t, i) =>
-        t && (i === 0 || spectator(s))
-          ? `<div class="team-stat"><b class="side${i}">${esc(t.name)}</b><span class="ore" title="Руда">◆ ${t.ore}<small>+${t.income[0]}/м</small></span><span class="crystal" title="Кристалл">✦ ${t.crystal}<small>+${t.income[1]}/м</small></span><span title="Население">◉ ${t.pop}/${t.cap}</span>${canControl(s) && i === 0 ? `<button data-ui="idle" title="Простаивающие рабочие · I">I · ${t.idle.length}</button>` : ""}</div>`
-          : "",
-      )
-      .join(""),
-  );
-  E("pause").textContent = s.paused ? "Продолжить" : "Пауза";
+  html("economy", s.teams.map((t, i) => t && (i === 0 || spectator(s)) ? wallet(t,i,s) : "").join(""));
+  html("pause", s.paused ? icon("play") + " Продолжить" : icon("pause") + " Пауза");
+  E("truce").hidden = !truce(s) || !!s.result;
+  html("truce", `${icon("hold",15)} Перемирие · ${clock(Math.ceil((s.truceUntil-s.tick)/s.hz))}`);
+  E("truce").title = "Стройка и разведка доступны. До 2:00 нельзя атаковать.";
   E<HTMLSelectElement>("speed").value = String(s.speed);
   E("fieldInfo").title = `Seed: ${s.options.seed}`;
   html(
     "fieldInfo",
     `${esc(names[s.options.map])} · ${s.size} × ${s.size} · ${layouts[s.options.layout ?? "duel"]} · ${clock(s.tick / s.hz)} / ${clock(s.limit / s.hz)}${!ready ? " · Нет связи" : s.result ? " · Матч окончен" : s.paused ? " · Пауза" : ""}`,
   );
+  const workerSelected = owned().some(u => u.kind === "worker");
   html(
     "guide",
     s.result
@@ -400,10 +435,14 @@ function render() {
           : s.options.mode === "play" && s.eliminated.includes(0)
             ? "Вы выбыли. Матч продолжается в режиме наблюдения."
             : s.options.mode === "watch" ? "WASD · камера Колесо · зум Мини-карта · переход"
-            : s.tick / s.hz < 100
-              ? "Выберите рабочего, затем ПКМ по ◆ руде или ✦ кристаллу. Цель: уничтожить все штабы соперника.<br><small>WASD · камера I · рабочий Пробел · пауза</small>"
-              : "WASD · камера ПКМ · приказ Shift + ПКМ · в очередь<br><small>F · атака с движением P · патруль Q · стоп H · удерживать</small>",
+            : workerSelected
+              ? "ПКМ по источнику: добывать · ПКМ по земле: идти"
+              : !selected.length && truce(s)
+                ? "Нажмите <kbd>I</kbd>, чтобы выбрать свободного рабочего"
+                : "WASD · камера ПКМ · приказ Пробел · пауза",
   );
+  E("ordersLabel").textContent = spectator(s) ? "СТОРОНЫ МАТЧА" : "ПРИКАЗЫ";
+  E("orders").hidden = spectator(s);
   if (spectator(s)) {
     const overview = s.teams
       .map((team, side) => {
@@ -415,7 +454,7 @@ function render() {
           (i) => mobile(i) && i.kind !== "worker",
         ).length;
         const p = profileFor(s.options, side);
-        return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${esc(team?.name)}</b>${s.options.layout === "teams" ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
+        return `<div class="observer-side side${side}">${side === 0 && s.options.mode === "play" ? '<span class="player-blazon">◈</span>' : blazon(p)} <span><b>${side+1} · ${esc(team?.name)}</b>${s.options.layout === "teams" ? " · К" + (s.alliances[side] + 1) : ""} · ${s.eliminated.includes(side) ? "Выбыл" : `Штабы ${hq.length} · Бойцы ${force}`}<small title="${hp}/${max} ОЗ штабов">${esc(team?.goal)}${team?.reason ? " · " + esc(team.reason) : ""}</small></span></div>`;
       })
       .join("");
     html(
@@ -439,39 +478,40 @@ function render() {
     e = a[0];
   html(
     "inspect",
-    e
-      ? `<h3>${a.length > 1 ? `Выбрано: ${a.length}` : label(e.kind)}</h3><span>${a.length === 1 ? `Здоровье / запас: ${e.hp}/${e.maxHp}` : `Рабочих: ${a.filter((i) => i.kind === "worker").length}`}</span>${a.length === 1 ? `<br><progress max="${e.maxHp}" value="${e.hp}"></progress><small>${esc(e.order)}${e.waiting ? " · в очереди " + e.waiting : ""}${e.cargo ? " · несёт " + e.cargo.amount + " (" + esc(names[e.cargo.kind]) + ")" : ""}</small>${e.progress < 1 ? `<small>Строительство: ${Math.floor(e.progress * 100)}%</small>` : ""}${e.queue.length ? `<div class="queue">${e.queue.map((q, i) => `<button data-cancel="${i}" ${owned().length ? "" : "disabled"} title="Отменить · полный возврат">${label(q.product)} ${Math.floor(q.progress * 100)}% ×</button>`).join("")}</div>` : ""}` : ""}`
-      : '<p class="muted">Нажмите на объект или обведите отряды рамкой.</p>',
+    e && a.length === 1 && e.side < 0 ? resourceDetails(e, s) : e
+      ? `<h3>${a.length > 1 ? `Выбрано: ${a.length}` : icon(e.kind,20) + " " + label(e.kind)}</h3><span>${a.length === 1 ? `Здоровье: ${e.hp}/${e.maxHp}` : `Рабочих: ${a.filter((i) => i.kind === "worker").length}`}</span>${a.length === 1 ? `<br><progress max="${e.maxHp}" value="${e.hp}"></progress><small>${esc(e.order)}${e.waiting ? " · в очереди " + e.waiting : ""}${e.cargo ? " · несёт " + e.cargo.amount + " (" + esc(names[e.cargo.kind]) + ")" : ""}</small>${e.progress < 1 ? `<small>Строительство: ${Math.floor(e.progress * 100)}%</small>` : ""}${e.queue.length ? `<div class="queue">${e.queue.map((q, i) => `<button data-cancel="${i}" ${owned().length ? "" : "disabled"} title="Отменить · полный возврат">${label(q.product)} ${Math.floor(q.progress * 100)}% ×</button>`).join("")}</div>` : ""}` : ""}`
+      : spectator(s) ? '<p class="muted">Нажмите на объект, чтобы узнать его запас или состояние.</p>'
+      : '<p class="muted">ЛКМ по объекту или рамкой по отрядам. Правой кнопкой отдайте приказ.</p>',
   );
   const own = owned(),
     o = own[0],
     units = own.some(mobile),
     worker = own.find((i) => i.kind === "worker");
-  const b = (action: Order, text: string) =>
-    `<button data-order="${action}" class="${order === action ? "armed" : ""}">${text}</button>`;
-  html(
-    "orders",
-    o
-      ? units
-        ? [
-            b("advance", "Движение с атакой · F"),
-            b("patrol", "Патруль · P"),
-            b("stop", "Стоп · Q"),
-            b("hold", "Удерживать · H"),
-            ...(worker ? builds.map((k) => productButton(k, worker)) : []),
-          ].join("")
-        : own.length === 1
-          ? o.progress < 1
-            ? `<button data-cancel="" title="Возврат ${Math.round(rules.refund * 100)}%">Отменить стройку</button>`
-            : [
-                ...(o.kind === "hq" || o.kind === "factory"
-                  ? [b("rally", "Точка сбора")]
-                  : []),
-                ...(queues[o.kind] ?? []).map((k) => productButton(k, o)),
-              ].join("")
-          : ""
-      : '<p class="muted">' + (canControl(s) ? 'Выберите свой отряд или здание.' : 'Приказы недоступны в режиме наблюдения.') + '</p>',
-  );
+  const b = (action: Order, text: string, key="") => {
+    const waiting = action==="advance" && truce(s);
+    return `<button data-order="${action}" class="${order===action?"armed":""}" ${waiting?"disabled":""}>
+      ${icon(action)} ${text} ${key?`<kbd>${key}</kbd>`:""}
+      ${waiting ? '<small class="reason">Перемирие до 2:00</small>' : ""}</button>`;
+  };
+  if (spectator(s)) return;
+  const inspectSource = e?.side === -1 && s.fog[cell(e.pos)] === "2";
+  const idle = s.teams[0]?.idle.length;
+  const empty = inspectSource
+    ? `<button data-gather="${e.id}" ${idle && e.hp ? "" : "disabled"}>${icon("worker")} Отправить рабочего
+       ${!e.hp ? '<small>Запас исчерпан</small>' : idle ? "" : "<small>Нет свободных рабочих</small>"}</button>`
+    : `<button data-ui="idle" title="Следующий свободный рабочий">${icon("worker")} Выбрать рабочего <kbd>I</kbd></button>`;
+  html("orders", o ? units ? [
+      ...(own.some(i => mobile(i) && i.kind!=="worker" && i.kind!=="medic") ? [b("advance","С атакой","F")] : []),
+      b("patrol","Патруль","P"), b("stop","Стоп","Q"), b("hold","Удерживать","H"),
+      ...(worker ? builds.map(k => productButton(k,worker)) : []),
+    ].join("") : own.length === 1 ? o.progress < 1
+      ? `<button data-cancel="" title="Возврат ${Math.round(rules.refund * 100)}%">Отменить стройку</button>`
+      : [
+          ...(o.kind === "hq" || o.kind === "factory" ? [b("rally","Точка сбора")] : []),
+          ...(queues[o.kind] ?? []).map(k => productButton(k,o)),
+          ...(o.kind==="depot" ? [tradeButtons(s)] : []),
+          ...(o.kind==="house" ? ['<p class="muted">Жильё увеличивает лимит населения.</p>'] : []),
+        ].join("") : "" : canControl(s) ? empty + `<button data-ui="home">${icon("hq")} К штабу</button>` : "");
 }
 const cell = ([x, y]: Point) => y * (state?.size ?? 64) + x;
 function adjacent(i: number) {
@@ -488,7 +528,7 @@ function canBuild(p: Point) {
   const goal = cell(p);
   if (
     state.fog[goal] !== "2" ||
-    state.walls.includes(goal) ||
+    state.walls.includes(goal) || state.bridges.includes(goal) ||
     state.entities.some((e) => cell(e.pos) === goal)
   )
     return false;
@@ -511,6 +551,14 @@ function canBuild(p: Point) {
   }
   return adjacent(goal).some((i) => accessCache!.reached[i] === 1);
 }
+function describeCell(p:Point) {
+  if(!state || state.fog[cell(p)]==="0")return "";
+  const i=cell(p);
+  if(state.bridges.includes(i))return "Переправа";
+  if(state.river.includes(i))return "Река";
+  if(state.lakes.includes(i))return "Озеро";
+  return state.walls.includes(i) ? "Скала" : "";
+}
 function bindField() {
   const canvas = E<HTMLCanvasElement>("battle"),
     field = E("field"),
@@ -530,10 +578,7 @@ function bindField() {
     const object = state?.entities.find((i) => i.id === pick?.id);
     E("cursorCell").textContent = pick
       ? [
-          object
-            ? (rules.products[object.kind as Product]?.label ??
-              names[object.kind as "ore" | "crystal"])
-            : "",
+          object ? label(object.kind) : describeCell(pick.pos),
           pick.pos.join(" : "),
         ]
           .filter(Boolean)
@@ -569,9 +614,11 @@ function bindField() {
       if (!hit) return;
       if (order === "build" && build) {
         if (!canBuild(hit.pos)) {
-          say(
-            "Выберите свободную видимую клетку, к которой рабочий может подойти.",
-          );
+          const terrain = describeCell(hit.pos);
+          say(state.fog[cell(hit.pos)]!=="2" ? "Сначала разведайте место стройки."
+            : terrain ? terrain + ": здесь нельзя строить."
+            : hit.id ? "Клетка занята. Выберите свободное место."
+            : "Рабочий не может подойти к этой клетке.");
           return;
         }
         const worker = own.find((i) => i.kind === "worker");
@@ -757,6 +804,8 @@ function frame(now: number) {
   lastMap = now;
   const c = E<HTMLCanvasElement>("mini")?.getContext("2d");
   if (!c) return;
+  const listener = scene.listener();
+  audio.listen(state, listener.center, listener.scale);
   drawMini(c, state, scene);
 }
 const miniGround = document.createElement("canvas");
@@ -769,13 +818,16 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     miniGround.width = miniGround.height = size;
     miniTerrain = new Uint8Array(size ** 2);
     for (const w of s.walls) miniTerrain[w] = 1;
+    for (const w of s.river) miniTerrain[w] = 2;
+    for (const w of s.lakes) miniTerrain[w] = 2;
+    for (const w of s.bridges) miniTerrain[w] = 3;
     miniFog = "";
   }
   if (miniFog !== s.fog) {
-    const data = g.createImageData(size, size), colors = [[12,25,29], [36,51,55], [56,70,70], [59,91,81], [112,136,122]];
+    const data = g.createImageData(size, size), colors = [[12,25,29], [36,51,55], [56,70,70], [28,75,99], [128,101,63], [59,91,81], [112,136,122], [36,139,175], [242,196,116]];
     for (let i = 0; i < miniTerrain.length; i++) {
       const f = s.fog.charCodeAt(i);
-      const rgb = colors[f === 50 ? 3 + miniTerrain[i] : f === 49 ? 1 + miniTerrain[i] : 0];
+      const rgb = colors[f === 50 ? 5 + miniTerrain[i] : f === 49 ? 1 + miniTerrain[i] : 0];
       const p = 4 * i;
       data.data[p] = rgb[0]; data.data[p + 1] = rgb[1]; data.data[p + 2] = rgb[2]; data.data[p + 3] = 255;
     }
@@ -785,8 +837,8 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
   c.imageSmoothingEnabled = false;
   c.drawImage(miniGround, 0, 0, c.canvas.width, c.canvas.height);
   for (const e of s.entities) {
-    c.fillStyle = sideColors[e.side] ?? (e.kind === "ore" ? "#ffcf60" : "#c3a5ff");
-    const dot = e.kind === "hq" ? 6 : mobile(e) ? 2 : 3;
+    c.fillStyle = sideColors[e.side] ?? loadColor[e.kind as Resource];
+    const dot = e.kind === "hq" ? 6 : e.side < 0 ? (e.kind==="wood" ? 1:1.55) : mobile(e) ? 2 : 3;
     c.fillRect((e.pos[0] + .5) * scale - dot / 2, (e.pos[1] + .5) * scale - dot / 2, dot, dot);
   }
   c.strokeStyle = "#ffe9ba";
@@ -823,6 +875,10 @@ function idleWorker() {
   if (e) scene?.center(e.pos);
 }
 function arm(a: Order) {
+  if (a==="advance" && state && truce(state)) {
+    say("Перемирие до 2:00. Для перемещения нажмите ПКМ по земле.");
+    return;
+  }
   const own = owned();
   if (
     a === "rally"
@@ -919,6 +975,14 @@ document.addEventListener("click", (e) => {
     }
   }
   if (d.order) arm(d.order as Order);
+  if (d.trade && (d.trade === "gold" || d.trade === "wood")) {
+    const depot = owned()[0];
+    if (depot) issue("trade", [depot.id], {product:d.trade});
+  }
+  if (d.gather && state && canControl(state)) {
+    const worker=state.teams[0]?.idle[0];
+    if(worker) {choose([worker]);issue("interact",[worker],{target:Number(d.gather)});}
+  }
   if (d.product) {
     const k = d.product as Product;
     const own = owned();
@@ -927,7 +991,7 @@ document.addEventListener("click", (e) => {
       build = k as Building;
       render();
     } else if (own[0])
-      issue(upgrades.includes(k) ? "research" : "train", [own[0].id], {
+      issue(isUpgrade(k) ? "research" : "train", [own[0].id], {
         product: k,
       });
   }
@@ -955,7 +1019,7 @@ document.addEventListener("click", (e) => {
     case "settings":
       open(
         "settings",
-        `<h2>Звук</h2><div class="sound-settings">${(["effects", "ambience"] as const).map((key) => `<label>${key === "effects" ? "Эффекты" : "Фон боя"} <input type="range" data-volume="${key}" min="0" max="100" value="${audio.settings[key]}"><output id="vol-${key}">${audio.settings[key]}%</output></label>`).join("")}<label class="mute"><input id="audioMute" type="checkbox" ${audio.settings.muted ? "checked" : ""}> Отключить звук</label></div><div class="dialog-actions">${back}</div>`,
+        `<h2>Звук</h2><div class="sound-settings">${(["effects", "ambience"] as const).map((key) => `<label>${key === "effects" ? "Эффекты" : "Окружение"} <input type="range" data-volume="${key}" min="0" max="100" value="${audio.settings[key]}"><output id="vol-${key}">${audio.settings[key]}%</output></label>`).join("")}<label class="mute"><input id="audioMute" type="checkbox" ${audio.settings.muted ? "checked" : ""}> Отключить звук</label></div><div class="dialog-actions">${back}</div>`,
       );
       break;
     case "help":
@@ -980,6 +1044,12 @@ document.addEventListener("click", (e) => {
       if (state?.result) resultDialog();
       else if (state) send({ type: "pause", paused: !state.paused });
       break;
+    case "home": {
+      const hq = state?.entities.find(e => e.side===0 && e.kind==="hq" && e.progress===1);
+      if (hq) { scene?.center(hq.pos); choose([hq.id]); }
+      else if (state) scene?.center(state.homes[0]);
+      break;
+    }
     case "idle":
       idleWorker();
       break;
@@ -1021,7 +1091,10 @@ document.addEventListener("change", (e) => {
   const t = e.target as HTMLInputElement;
   if (t.id === "audioMute") audio.set({ muted: t.checked });
   if (t.form?.id === "newForm") updateRecruit(t.form, mode === "watch");
-  if (t.id === "speed") send({ type: "speed", speed: +t.value });
+  if (t.id === "speed") {
+    send({ type: "speed", speed: +t.value });
+    t.blur(); // Return Space and WASD to the field after using the dropdown.
+  }
 });
 document.addEventListener("submit", (e) => {
   const f = e.target as HTMLFormElement;

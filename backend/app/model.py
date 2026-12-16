@@ -1,6 +1,7 @@
 """Game data and the two public views. Neither the browser nor an AI gets the world."""
 
 from dataclasses import dataclass, field
+from itertools import chain
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -68,6 +69,7 @@ class Command(Strict):
         "research",
         "cancel",
         "rally",
+        "trade",
     ]
     ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=MAX_POP)
     at: list[Annotated[int, Field(ge=0, lt=256)]] | None = Field(default=None, min_length=2, max_length=2)
@@ -178,11 +180,13 @@ class Team:
     profile: str
     ore: int = INITIAL[0]
     crystal: int = INITIAL[1]
+    wood: int = 0
+    gold: int = 0
     upgrades: list[str] = field(default_factory=list)
     explored: int = 0
     nodes: dict[str, int] = field(default_factory=dict)
     deliveries: list[list[int]] = field(default_factory=list)
-    stats: dict = field(default_factory=lambda: dict(ore=0, crystal=0, produced=0, lost=0, buildings=0))
+    stats: dict = field(default_factory=lambda: dict(ore=0, crystal=0, wood=0, gold=0, produced=0, lost=0, buildings=0))
     goal: str = ""
     reason: str = ""
     memory: dict = field(default_factory=dict)
@@ -200,11 +204,16 @@ class Team:
     def show(self, own, tick, hz):
         pop, cap = self.capacity(own)
         idle = [u.id for u in own if u.kind == "worker" and not u.order]
-        income = [sum(x[i] for x in self.deliveries if x[0] > tick - 60 * hz) for i in [1, 2]]
+        income = [
+            sum(x[i] for x in self.deliveries if x[0] > tick - 60 * hz and len(x) > i)
+            for i in range(1, len(DEPOSITS) + 1)
+        ]
         return dict(
             name=NAMES[self.profile],
             ore=self.ore,
             crystal=self.crystal,
+            wood=self.wood,
+            gold=self.gold,
             income=income,
             pop=pop,
             cap=cap,
@@ -221,7 +230,7 @@ class Team:
             for u in own
             if not u.remaining
         )
-        return value + (self.stats["ore"] + self.stats["crystal"]) // 10
+        return value + sum(self.stats[k] for k in DEPOSITS) // 10
 
 
 def vision(objects, geo, alliances):
@@ -254,15 +263,21 @@ def public_world(game, side: int | None, *, planning=False):
         if side is None or side == s or game.result:
             teams[s] = team.show(game.own(s), game.tick, game.hz)
     entities = []
-    for obj in game.objects.values():
-        if eyes is not None and not (eyes & bit(obj.pos)):
-            if obj.kind not in DEPOSITS or str(obj.id) not in game.teams[side].nodes:
+    # Static deposits are often thousands of cells. Players and planners only
+    # enumerate discovered nodes. A harvested tree stays in memory under fog.
+    known = game.teams[side].nodes if side is not None else {}
+    sources = (game.objects[int(key)] for key in known) if side is not None else game.resources.values()
+    for obj in chain(game.actors.values(), sources):
+        if obj.side < 0:
+            stock = obj.hp if side is None else known[str(obj.id)]
+            if obj.kind == "wood" and not stock:
                 continue
-            # A remembered source is a last known observation, not a sensor.
             data = obj.show(game.hz, game.tick, eyes, False, game.geo.point)
-            data["hp"] = game.teams[side].nodes[str(obj.id)]
-        else:
+            data["hp"] = stock
+        elif eyes is None or eyes & bit(obj.pos):
             data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side, game.geo.point)
+        else:
+            continue
         entities.append(data)
     plane = "2" * game.geo.count if eyes is None else fog(game.teams[side].explored, eyes, game.geo.count)
     events = []
@@ -293,6 +308,12 @@ def public_world(game, side: int | None, *, planning=False):
         alliances=game.alliances.copy(),
         eliminated=game.eliminated.copy(),
         gates=list(game.board.gates),
+        crossings=list(game.board.crossings),
+        river=[] if planning else list(game.board.river),
+        lakes=[] if planning else list(game.board.lakes),
+        bridges=list(game.board.bridges),
+        truceUntil=game.truce_until,
+        regrowSeconds=game.regrow_seconds,
         generator=game.board.version,
         attempt=game.board.attempt,
         walls=game.board.walls if planning else sorted(game.board.walls),

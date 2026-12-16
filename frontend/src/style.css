@@ -86,7 +86,7 @@ p {
   color: var(--muted);
 }
 .ore {
-  color: #ffd478;
+  color: #c0e0ec;
 }
 .crystal {
   color: #d2b6ff;
@@ -250,14 +250,14 @@ p {
   gap: 10px;
 }
 .team-stat {
-  padding: 3px 8px;
+  padding: 1px 5px;
+  gap: clamp(8px, 2vw, 32px);
   white-space: nowrap;
 }
 .team-stat + .team-stat {
   border-left: 1px solid var(--border);
 }
 .team-stat small {
-  margin-left: 3px;
   color: var(--muted);
 }
 .team-stat .side0 {
@@ -308,7 +308,7 @@ p {
   top: 10px;
   right: 10px;
   padding: 7px 8px;
-  max-height: 58%;
+  max-height: min(32%, 160px);
   overflow: auto;
 }
 .events .eyebrow {
@@ -390,8 +390,8 @@ progress {
   accent-color: var(--teal);
 }
 #orders {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 5px;
   align-content: start;
 }
@@ -541,9 +541,10 @@ dialog li {
   border-top: 1px solid var(--border);
 }
 #observer:not(:empty) {
-  margin-top: 5px;
-  border-top: 1px solid var(--border);
-  padding-top: 5px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 12px;
+  font-size: 13px;
 }
 #observer .side0 {
   color: var(--teal);
@@ -552,7 +553,7 @@ dialog li {
   color: var(--coral);
 }
 #observer button {
-  pointer-events: auto;
+  justify-self: start;
   font-size: 12px;
   padding: 3px 6px;
   margin-top: 3px;
@@ -607,7 +608,16 @@ dialog:has(#newForm), dialog:has(.log-generals) { width: min(760px, calc(100vw -
 .field-info { max-width: min(370px, 62%); font-size: 12px; }
 #observer .observer-side { display: flex; align-items: flex-start; gap: 5px; padding: 3px 0; }
 .observer-side .blazon { width: 16px; height: 16px; }
-.observer-side small { color: var(--text); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-width: 0; }
+.observer-side > span { min-width: 0; }
+.observer-side small {
+  color: var(--text);
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  font-size: 12px;
+}
+
 @media (max-width: 700px) {
   .match-setup { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .economy-wide .team-stat { flex-wrap: wrap; }
@@ -617,3 +627,79 @@ dialog:has(#newForm), dialog:has(.log-generals) { width: min(760px, calc(100vw -
   .general-grid { grid-template-columns: 1fr; }
 }
 .player-blazon { display: inline-block; flex: 0 0 16px; text-align: center; }
+
+/* Resource symbols always have names in play, compact values in observation. */
+.wood { color: #a7de8c; }
+.gold { color: #ffce63; }
+.icon { vertical-align: -0.22em; flex: none; }
+.menu-actions > button { align-items: center; }
+:is(#newForm select[name=layout], #speed) {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: #193937;
+  font-weight: 650;
+}
+#speed { font-variant-numeric: tabular-nums; }
+.wallet-item,
+.material {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.wallet-item small:not(.rate) { display: block; line-height: 1.15; }
+.wallet-item .rate { margin-left: 5px; font-size: 11px; }
+.team-stat:has(+ .team-stat),
+.team-stat + .team-stat { gap: 9px; }
+.economy-wide .team-stat {
+  display: grid;
+  grid-template-columns: repeat(4, auto);
+  gap: 2px 9px;
+  line-height: 1.3;
+}
+.economy-wide .team-stat > b { grid-column: 1 / 3; }
+.economy-wide .team-stat > span:last-child {
+  grid-area: 1 / 3 / 2 / 5;
+  justify-self: end;
+}
+.economy-wide .team-stat .wallet-item { grid-row: 2; }
+#economy.economy-wide { gap: 12px; }
+kbd {
+  border: 1px solid #71898b;
+  border-radius: 3px;
+  color: var(--text);
+  padding: 0 4px;
+  font: 11px/1.3 monospace;
+}
+#truce { color: #ffe2af; font-weight: 600; margin-top: 3px; }
+.field-info { font-variant-numeric: tabular-nums; }
+.events summary { cursor: pointer; padding: 2px; }
+.events:not([open]) { width: auto; }
+.events:not([open]) summary { margin: 0; }
+#orders button { font-size: 13px; min-height: 42px; }
+#orders button:disabled { opacity: .8; background: #17292c; }
+#orders .material .icon { width: 14px; height: 14px; }
+#orders .material { gap: 1px; }
+#orders small { font-size: 12px; }
+#orders:has(> :nth-child(9)) { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+#orders:not(:has(> :nth-child(3))) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#orders button kbd { float: right; }
+#orders button:not(:disabled) > .icon,
+#orders button:not(:disabled) b .icon { color: var(--teal); }
+#inspect .queue button { padding: 1px 5px; font-size: 12px; }
+@media (max-width: 1120px) {
+  #economy.economy-wide { gap: 0; }
+  .economy-wide .team-stat { column-gap: 3px; padding-inline: 3px; }
+  .team-stat { gap: 7px; }
+  .game-controls button { padding-inline: .5em; }
+  .wallet-item .rate { display: none; }
+  #orders, #orders:has(> :nth-child(9)) {
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  }
+}
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; }
+  #economy { order: 1; width: 100%; justify-content: space-evenly; }
+  .team-stat { flex-wrap: wrap; }
+  #observer:not(:empty) { grid-template-columns: 1fr; }
+}

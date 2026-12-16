@@ -1,4 +1,4 @@
-// Local Web Audio only. No positional audio, private simulation data or fetched samples.
+// Web Audio only. Mix the public terrain near the camera, never private simulation data.
 import type { Command, Point, State } from "./types";
 
 type Settings = { effects: number; ambience: number; muted: boolean };
@@ -60,11 +60,41 @@ const notes: Record<Cue, Note[]> = {
     [587, 587, .32, .53, "sine"], [740, 740, .42, .66, "sine"]],
 };
 
+// A shoreline counts once irrespective of how many cells describe it.
+// Unexplored water and all non-visible trees remain silent.
+export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog">,
+                            [x, y]: Point, scale: number) {
+  const falloff = (d: number) => {
+    const t = Math.max(0, 1 - d / 16);
+    return t * t * (3 - 2 * t);
+  };
+  const zoom = Math.min(1, 12 / (scale + 8));
+  let distance = 16 ** 2, forest = 0;
+  for (const cells of [state.river, state.lakes]) {
+    for (const p of cells) {
+      if (state.fog[p] === "0") continue;
+      const dx = p % state.size - x, dy = Math.floor(p / state.size) - y;
+      distance = Math.min(distance, dx * dx + dy * dy);
+    }
+  }
+  for (const e of state.entities) {
+    if (e.kind !== "wood" || !e.hp || state.fog[e.pos[1] * state.size + e.pos[0]] !== "2") continue;
+    forest += falloff(Math.hypot(e.pos[0] - x, e.pos[1] - y));
+  }
+  const water = falloff(Math.sqrt(distance)) * zoom;
+  const trees = Math.min(1, forest / 5) * zoom;
+  return { water, trees, wind: .6 - .35 * Math.max(water, trees) };
+}
+
+type Layer = "wind" | "trees" | "water";
+
 class Mixer {
   settings = preferences();
   private context?: AudioContext;
   private fx?: GainNode;
   private background?: GainNode;
+  private layers: Partial<Record<Layer, GainNode>> = {};
+  private mix = { wind: .6, water: 0, trees: 0 };
   private previous?: State;
   private last = new Map<Cue, number>();
   private voices = 0;
@@ -80,7 +110,9 @@ class Mixer {
         this.background.gain.value = this.fx.gain.value = 0;
         this.fx.connect(ctx.destination);
         this.background.connect(ctx.destination);
-        this.wind(ctx, this.background);
+        this.ambience(ctx, this.background, "wind", 490, 431, 9);
+        this.ambience(ctx, this.background, "trees", 2400, 7349, 13);
+        this.ambience(ctx, this.background, "water", 1380, 527, 11);
         this.levels();
       }
       if (this.context.state === "suspended") void this.context.resume().catch(() => {});
@@ -89,25 +121,64 @@ class Mixer {
     }
   }
 
-  private wind(ctx: AudioContext, bus: GainNode) {
-    const source = ctx.createBufferSource();
-    const length = ctx.sampleRate * 9;
+  private ambience(ctx: AudioContext, bus: GainNode, kind: Layer, frequency: number,
+                   seed: number, seconds: number) {
+    // One looping voice per biome, never one per object. Shape each locally
+    // generated layer differently: gusts, leaves and an irregular bubbling flow.
+    const source = ctx.createBufferSource(), gain = ctx.createGain();
+    const length = ctx.sampleRate * seconds;
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    // Seeded, filtered noise with a slow swell and a smooth loop boundary.
-    let seed = 431;
-    for (let i = 0; i < length; i++) {
+    const random = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-      const swell = .65 - .28 * Math.cos(2 * Math.PI * i / length);
-      data[i] = (seed / 2147483648 - 1) * swell;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < length; i++) {
+      const t = 2 * Math.PI * i / length;
+      const swell = .65 - .28 * Math.cos(t);
+      const volume = kind === "wind" ? swell :
+        kind === "trees" ? (.29 + .15 * Math.sin(17*t) + .09 * Math.cos(7*t)) * swell :
+        .46 + .08 * Math.cos(t*7) + .05 * Math.sin(t*23);
+      data[i] = (2 * random() - 1) * volume;
+    }
+    if (kind === "water") {
+      for (let i = 0; i < seconds * 14; i++) {
+        const first = Math.floor(random() * length), tone = 330 + 880 * random();
+        for (let j = 0; j < ctx.sampleRate * .09; j++) {
+          const t = j / ctx.sampleRate;
+          data[(first + j) % length] += .11 * Math.sin(t * tone * (6 + t * 9)) * Math.exp(-54*t);
+        }
+      }
+    }
+    if (kind === "trees") {
+      // Short high glissandi above the rustle leave long quiet gaps.
+      for (const first of [2.4, 2.64, 9.1]) {
+        for (let j = 0; j < ctx.sampleRate * .16; j++) {
+          const t = j / ctx.sampleRate;
+          data[Math.floor(first * ctx.sampleRate) + j] +=
+            .048 * Math.sin(2*Math.PI*t*(1750+2300*t)) * Math.sin(Math.PI*t/.16) ** 2;
+        }
+      }
     }
     source.buffer = buffer;
     source.loop = true;
     const filter = ctx.createBiquadFilter();
-    filter.type = "lowpass";
-    filter.frequency.value = 490;
-    source.connect(filter).connect(bus);
+    filter.type = kind === "trees" ? "bandpass" : "lowpass";
+    filter.frequency.value = frequency;
+    gain.gain.value = this.mix[kind];
+    this.layers[kind] = gain;
+    source.connect(filter).connect(gain).connect(bus);
     source.start();
+  }
+
+  listen(state: State, center: Point, scale: number) {
+    const mix = ambienceAt(state, center, scale);
+    for (const kind of ["water", "trees", "wind"] as const) {
+      if (Math.abs(mix[kind] - this.mix[kind]) < .001 && mix[kind] !== 0) continue;
+      if (mix[kind] === this.mix[kind]) continue;
+      this.mix[kind] = mix[kind];
+      if (this.context) this.layers[kind]?.gain.setTargetAtTime(mix[kind], this.context.currentTime, .19);
+    }
   }
 
   set(patch: Partial<Settings>) {

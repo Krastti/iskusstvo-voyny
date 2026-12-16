@@ -53,6 +53,8 @@ def contacts(game):
             if action == "move":
                 continue
             support = actor.kind == "medic"
+            if game.truce and not support:
+                continue
             mask = hurt[side] if support else hostile
             nearby = game.geo.disk(actor.pos, rules.reach) & game.eyes[side] & mask
             if not nearby:
@@ -170,7 +172,7 @@ def adjust_endpoint(game, unit, occupied, solids):
 
 
 def movement(game, engaged):
-    occupied = {u.pos: u for u in game.objects.values() if u.unit}
+    occupied = {u.pos: u for u in game.actors.values() if u.unit}
     solids = game.blocks
     wishes = {}
     waiting = {}
@@ -200,8 +202,12 @@ def movement(game, engaged):
                     adjacent = True
                 if u.retry >= 2:
                     walls = walls | (busy & set(game.geo.adj[u.pos]))
-            path = game.geo.route(u.pos, dest, walls, adjacent, busy)
-            if not path and walls is not solids:
+            # A temporary crowd may seal the goal. Cap only this speculative
+            # detour, then try the full map with normal movement costs.
+            path = None
+            if walls is not solids:
+                path = game.geo.route(u.pos, dest, walls, adjacent, busy, budget=512)
+            if not path:
                 path = game.geo.route(u.pos, dest, solids, adjacent, busy)
             if path is None:
                 fail(game, u)
@@ -249,4 +255,7 @@ def movement(game, engaged):
             continue
         u.retry = 0
         u.pos = u.path.pop(0)
-        u.move_at = game.tick + max(1, round(PRODUCTS[u.kind].stride * game.hz))
+        stride = PRODUCTS[u.kind].stride
+        if u.cargo and "carts" in game.teams[u.side].upgrades:
+            stride /= 1.5
+        u.move_at = game.tick + max(1, round(stride * game.hz))

@@ -1,9 +1,9 @@
 // Wire protocol for /api/ws. Coordinates are integer cell centres, north = y↓0.
 export type Point = [number, number];
-export type Resource = "ore" | "crystal";
+export type Resource = "ore" | "crystal" | "wood" | "gold";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy";
 export type Building = "hq" | "depot" | "house" | "factory" | "lab";
-export type Upgrade = "fortify" | "tools" | "armor" | "power";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry";
 export type Product = Unit | Building | Upgrade;
 export type Kind = Unit | Building | Resource;
 export type MapName = "valley" | "islands" | "ridge" | "frontier";
@@ -21,7 +21,8 @@ export type Order =
   | "train"
   | "research"
   | "cancel"
-  | "rally";
+  | "rally"
+  | "trade";
 export interface Options {
   map: MapName;
   seed: number; // 0..2147483647
@@ -38,7 +39,7 @@ export interface Command {
   ids: number[];
   at?: Point; // move, advance, patrol, rally, build
   target?: number; // interact: node, damaged/incomplete ally building, enemy
-  product?: Product; // build, train, research
+  product?: Product | "wood" | "gold"; // build, train, research or trade
   append?: boolean;
   index?: number; // cancel: queue index (default last) or unfinished building
 }
@@ -58,6 +59,8 @@ export interface Price {
   label: string;
   ore: number;
   crystal: number;
+  wood: number;
+  gold: number;
   seconds: number;
   hp: number;
   pop: number;
@@ -68,6 +71,7 @@ export interface Rules {
   supply: Record<Building, number>;
   maxQueue: number;
   maxPop: number;
+  barter: Record<"wood" | "gold", [number, Resource, number]>;
   refund: number; // 0..1, buildings; queued products refunded in full
 }
 export interface Entity {
@@ -90,7 +94,9 @@ export interface Team {
   name: string;
   ore: number;
   crystal: number;
-  income: Point; // ore, crystal per last 60s
+  wood: number;
+  gold: number;
+  income: [number, number, number, number]; // ore, crystal, wood, gold per last 60s
   pop: number; // including queued units
   cap: number;
   idle: number[];
@@ -100,6 +106,8 @@ export interface Team {
   stats: {
     ore: number;
     crystal: number;
+    wood: number;
+    gold: number;
     produced: number;
     lost: number;
     buildings: number;
@@ -128,6 +136,12 @@ export interface State {
   eliminated: number[];
   generator: number;
   attempt: number;
+  river: number[];
+  lakes: number[];
+  bridges: number[];
+  crossings: number[];
+  truceUntil: number; // ticks, zero in restored classic games and test positions
+  regrowSeconds: number;
   walls: number[]; // blocked terrain indices y * size + x; all entities occupy one cell
   fog: string; // '0' unknown, '1' explored, '2' visible
   entities: Entity[];

@@ -30,8 +30,8 @@ export function recruitForm(watch: boolean, back: string) {
   return `<h2>${watch ? "Наблюдать матч ИИ" : "Новая игра"}</h2><form id="newForm">
     <div class="form-grid match-setup">
       <label>Формат<select name="layout">${Object.entries(layouts).map(([id, title]) => `<option value="${id}">${title}</option>`).join("")}</select></label>
-      <label>Карта<select name="map"><option value="frontier">Рубеж · по seed</option><option value="valley">Долина</option><option value="islands">Острова</option><option value="ridge">Гребень</option></select></label>
-      <label>Seed карты<input required name="seed" type="number" min="0" max="2147483647" value="${crypto.getRandomValues(new Uint32Array(1))[0] >>> 1}"></label>
+      <label>Карта<select name="map"><option value="frontier">Рубеж · новый мир</option><option value="valley">Долина</option><option value="islands">Острова</option><option value="ridge">Гребень</option></select></label>
+      <label>Код карты (seed)<input required name="seed" type="number" min="0" max="2147483647" value="${crypto.getRandomValues(new Uint32Array(1))[0] >>> 1}"></label>
       <label>Сложность<select name="difficulty"><option value="easy">Лёгкая</option><option value="normal" selected>Средняя</option><option value="hard">Высокая</option></select></label>
       <label>Шаг симуляции<select name="hz"><option value="10">10 Гц</option><option value="20">20 Гц</option></select></label>
       ${watch ? `<label>Контрольный случай<select name="scenario"><option value="">Не выбран</option>${[1, 2, 3, 4, 5, 6].map((i) => `<option value="${i}">А.${i}</option>`).join("")}</select></label>` : ""}
@@ -56,6 +56,8 @@ export function updateRecruit(form: HTMLFormElement, watch: boolean) {
   form.querySelector("#matchSummary")!.textContent = scenario ? "Контрольный случай сам задаёт карту и профили."
     : (four ? "256 × 256" : map.value === "frontier" ? "128 × 128" : "64 × 64") + " · " +
       (layout.value === "teams" ? "Союзники делятся обзором и побеждают вместе." : layout.value === "ffa" ? "Четыре независимые стороны." : "Две стороны.");
+  if(!scenario) form.querySelector("#matchSummary")!.textContent +=
+    " Перемирие 2:00." + (map.value==="frontier" ? " Реки, леса и золото." : " Классическая карта: железо и кристаллы.");
   for (const card of Array.from(form.querySelectorAll<HTMLElement>("[data-general]"))) {
     const i = Number(card.dataset.general);
     card.hidden = !!scenario || (i >= 2 && !four);

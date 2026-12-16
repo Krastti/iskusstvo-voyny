@@ -7,7 +7,7 @@ memory, and a deterministic tie-breaker. Outputs are ordinary command requests.
 from collections import Counter
 from dataclasses import dataclass
 
-from .balance import BUILDINGS, DEPOSITS, LEVELS, PRODUCTS, UNITS
+from .balance import BARTER, BUILDINGS, DEPOSITS, LEVELS, PRODUCTS, UNITS
 from .grid import grid
 
 
@@ -46,6 +46,7 @@ class Commander:
         self.team = view["teams"][side]
         self.tick, self.hz = view["tick"], view["hz"]
         self.time = self.tick // self.hz
+        self.truce = self.tick < view["truceUntil"]
         self.period, self.group, self.workers = LEVELS[view["options"]["difficulty"]]
         self.profile = profile
         self.weights = PROFILES[profile]
@@ -65,7 +66,7 @@ class Commander:
         self.home = self.position(self.base) if self.base else homes[side]
         starts = [homes[s] for s in rivals]
         self.foe = min(starts, key=lambda p: self.geo.dist(p, self.home), default=self.home)
-        self.funds = [self.team["ore"], self.team["crystal"]]
+        self.funds = [self.team[k] for k in DEPOSITS]
         self.upgrades = self.team["upgrades"] + [t["product"] for u in self.built for t in u["queue"]]
         self.occupied = {self.position(u) for u in view["entities"]}
         self.blocks = set(view["walls"]) | {
@@ -73,7 +74,12 @@ class Commander:
         }
         self.orders = []
         self.main, self.alt = view["gates"]
-        if side > 1:
+        self.crossings = {p // self.geo.size: p for p in view["crossings"]}
+        if self.crossings:
+            self.main, self.alt = sorted(
+                self.crossings, key=lambda y: self.geo.dist(self.home, self.crossings[y])
+            )[:2]
+        elif side > 1:
             self.main, self.alt = (self.geo.size - 1 - y for y in (self.main, self.alt))
         self.cores = [self.position(u) for u in self.enemy if u["kind"] == "hq"]
         gone = {homes[s] for s in view["eliminated"]}
@@ -95,15 +101,15 @@ class Commander:
 
     def afford(self, kind, pay=False):
         price = PRODUCTS[kind]
-        if self.funds[0] < price.ore or self.funds[1] < price.crystal:
+        costs = [getattr(price, k) for k in DEPOSITS]
+        if any(f < c for f, c in zip(self.funds, costs)):
             return False
         if pay:
-            self.funds[0] -= price.ore
-            self.funds[1] -= price.crystal
+            self.funds = [f - c for f, c in zip(self.funds, costs)]
         return True
 
     def pass_at(self, y):
-        return self.geo.cell(self.geo.size // 2 - 1, y)
+        return self.crossings.get(y, self.geo.cell(self.geo.size // 2 - 1, y))
 
     def scout_choice(self):
         """One scout maps a pass; redirect the force when that pass is contested."""
@@ -154,18 +160,20 @@ class Commander:
         if danger and troops:
             choices.append((200, "Защита базы", f"рядом со штабом отрядов соперника: {len(danger)}"))
         if troops and pressure:
-            alt = self.geo.cell(self.geo.size // 2 - 1, self.alt)
+            alt = self.pass_at(self.alt)
             if alt not in self.blocks and self.geo.route(self.home, alt, self.blocks) is not None:
                 choices.append((165, "Обход", f"потери: {losses}, первый путь сдерживают, второй открыт"))
             else:
                 choices.append((165, "Отступление", "после потерь второй путь перекрыт"))
         if "fortify" not in self.upgrades and ready and self.afford("fortify"):
             choices.append(
-                (w.defence + min(60, self.time // 3), "Укрепление", "есть руда, база без усиления")
+                (w.defence + min(60, self.time // 3), "Укрепление", "есть железо, база без усиления")
             )
-        if troops:
+        if troops and self.truce and self.profile == "spark":
+            choices.append((104, "Сбор у переправы", "до конца перемирия займу проход без боя"))
+        if troops and not self.truce:
             ratio = troops - len(self.rivals)
-            opening = self.profile == "spark" and self.time < 65 and not losses
+            opening = self.profile == "spark" and self.tick < self.view["truceUntil"] + 65 * self.hz and not losses
             wave = self.mem.get("advanceUntil", 0) > self.time
             if (
                 opening
@@ -194,6 +202,8 @@ class Commander:
             if goal == "Защита базы" and self.rivals:
                 target = min(map(self.position, self.rivals), key=lambda p: self.geo.dist(p, self.home))
             label = "к своему штабу"
+        elif goal == "Сбор у переправы":
+            target, label = self.pass_at(self.main), "двигаться к проходу"
         elif goal == "Разведка проходов":
             target, label = self.pass_at(self.main), "разведать первый проход"
         elif goal == "Восстановление":
@@ -227,19 +237,19 @@ class Commander:
             if members:
                 action = (
                     "move"
-                    if goal
+                    if self.truce or goal
                     in ("Отступление", "Обход", "Разведка проходов", "Смена прохода", "Восстановление")
                     else "advance"
                 )
                 self.orders.append(self.command(action, members, target))
-                if goal == "Обход" or (goal == "Смена прохода" and len(self.friends) > 2):
+                if not self.truce and (goal == "Обход" or (goal == "Смена прохода" and len(self.friends) > 2)):
                     self.orders.append(self.command("advance", members, self.foe, append=True))
                 label += f" ({len(members)})"
         if goal == "Развитие" and self.time % self.period == 0:
             idle = [u for u in self.friends if u["kind"] == "scout" and u["order"] == "Свободен"]
             if idle:
                 self.orders.append(
-                    self.command("move", idle[:1], self.geo.cell(self.geo.size // 2 - 1, self.alt))
+                    self.command("move", idle[:1], self.pass_at(self.alt))
                 )
         self.mem.update(goal=goal, target=target)
         if self.time % self.period == 0 and not self.view["options"].get("scenario"):
@@ -252,6 +262,7 @@ class Commander:
             for p in self.geo.around(anchor, 6)
             if p not in self.occupied
             and p not in self.blocks
+            and p not in self.view["bridges"]
             and self.view["fog"][p] == "2"
             and self.geo.dist(p, anchor) >= 2
             and all(self.geo.dist(p, self.position(u)) > 1 for u in self.structures)
@@ -332,9 +343,35 @@ class Commander:
                 worker = None
             if worker in free:
                 free.remove(worker)
+        if self.view["generator"] >= 2:
+            # Release optional gatherers once their one-off upgrade is funded.
+            by_cell = {self.position(u): u["kind"] for u in nodes}
+            required = {"wood": "carpentry", "gold": "carts"}
+            done = {k for k, item in required.items()
+                    if item in self.upgrades or self.team[k] >= getattr(PRODUCTS[item], k)}
+            depot = next((o for o in self.built if o["kind"] == "depot"), None)
+            if depot and len(workers) >= 5:
+                for k, (cost, reward, _) in BARTER.items():
+                    if required[k] not in self.upgrades or self.team[reward] >= (75 if reward == "ore" else 35):
+                        continue
+                    if self.team[k] >= cost:
+                        self.orders.append(self.command("trade", [depot], product=k))
+                    else:
+                        done.discard(k)
+            busy = {uid for order in self.orders for uid in order["ids"]}
+            for u in workers:
+                if (u["id"] not in busy and u["order"] == "Добыча"
+                        and by_cell.get(self.geo.cell(*u["destination"])) in done):
+                    free.append(u)
+            nodes = [u for u in nodes if u["kind"] not in done]
         self.allocate(free, nodes)
-        if self.base and not self.base["queue"] and self.mem["goal"] != "Укрепление" and places > 0:
-            if len(workers) < self.workers and self.afford("worker", True):
+        if self.base and not self.base["queue"] and self.mem["goal"] != "Укрепление":
+            upgrade = next((name for name in ("carts", "carpentry")
+                            if name not in self.upgrades and self.afford(name)), None)
+            if upgrade and len(workers) >= 4:
+                self.afford(upgrade, True)
+                self.orders.append(self.command("research", [self.base], product=upgrade))
+            elif places > 0 and len(workers) < self.workers and self.afford("worker", True):
                 self.orders.append(self.command("train", [self.base], product="worker"))
                 places -= 1
         for building in self.built:
@@ -345,7 +382,7 @@ class Commander:
                     if upgrade not in self.upgrades and self.afford(upgrade, True):
                         self.orders.append(self.command("research", [building], product=upgrade))
                         break
-            if building["kind"] == "factory" and places:
+            if building["kind"] == "factory" and places > 0:
                 if (
                     self.mem["goal"] == "Восстановление"
                     and len(workers) < self.workers
@@ -365,6 +402,10 @@ class Commander:
         for u in self.economy:
             if u.get("destination"):
                 assigned[self.geo.cell(*u["destination"])] += 1
+        assignments = Counter()
+        for u in nodes:
+            assignments[u["kind"]] += assigned[self.position(u)]
+        available = {u["kind"] for u in nodes}
         near = [(self.home, 0)] + [(self.position(u), 6) for u in self.built if u["kind"] == "depot"]
         for index, worker in enumerate(free):
             want = "crystal" if (index + worker["id"] // (len(self.view["teams"]) + 1)) % 3 == 2 else "ore"
@@ -373,10 +414,18 @@ class Commander:
             if self.funds[1] > self.funds[0] * 0.9:
                 want = "ore"
 
+            if self.view["generator"] >= 2:
+                # A base can always grow on just iron and crystals. Use spare
+                # workers on each optional resource through the regular order API.
+                for k, quota in (("ore", 2), ("crystal", 1), ("gold", 1), ("wood", 1)):
+                    if k in available and assignments[k] < quota:
+                        want = k
+                        break
+
             def cost(u):
                 p = self.position(u)
                 return (
-                    18 * (u["kind"] != want)
+                    (32 if self.view["generator"] >= 2 else 18) * (u["kind"] != want)
                     + 4 * assigned[p]
                     + self.geo.dist(self.position(worker), p)
                     + min(self.geo.dist(q, p) - bonus for q, bonus in near)
@@ -394,14 +443,16 @@ class Commander:
                 else:
                     self.orders.append(self.command("move", [worker], p))
                 assigned[p] += 1
+                assignments[node["kind"]] += 1
                 break
             else:
-                # The same public, symmetric geographical landmarks are available to both sides.
+                # Explore a public crossing; never use concealed deposit coordinates.
                 lane = self.main if (self.time // 40 + index) % 2 == 0 else self.alt
                 self.orders.append(
                     self.command(
                         "move",
                         [worker],
+                        self.pass_at(lane) if self.crossings else
                         self.geo.cell(self.geo.size // 2 + (-8 if not self.side % 2 else 7), lane),
                     )
                 )

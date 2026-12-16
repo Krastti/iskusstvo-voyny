@@ -64,6 +64,7 @@ def test_retry_and_invalid_map(monkeypatch):
 
 def test_shared_sight_but_no_friendly_fire_or_joint_bank():
     g = Game(dict(layout="teams"))
+    g.tick = g.truce_until  # Exercise alliance rules when ordinary combat is enabled.
     a, b = g.own(0)[1], g.own(2)[1]
     assert g.eyes[0] == g.eyes[2] != g.eyes[1] == g.eyes[3]
     assert g.state()["fog"][b.pos] == "2" and g.state()["teams"][2] is None
@@ -110,6 +111,7 @@ def test_free_for_all_independent_sides_and_elimination():
     rival = g.own(2)[1]
     rival.pos = first.pos + 1
     g.observe()
+    g.tick = g.truce_until
     assert g.issue(0, "attack", dict(action="interact", ids=[first.id], target=rival.id))[0]
     for s in (2, 0, 1):
         g.remove(g.own(s)[0])
@@ -185,7 +187,7 @@ def test_no_mixed_or_unknown_layouts(bad):
 def test_four_distinct_openings_and_scout_response():
     g = Game(dict(mode="watch", layout="ffa", profiles=["spark", "bastion", "kite", "forge"]))
     g.step()
-    assert [t.goal for t in g.teams] == ["Наступление", "Укрепление", "Разведка проходов", "Ближний склад"]
+    assert [t.goal for t in g.teams] == ["Сбор у переправы", "Укрепление", "Разведка проходов", "Ближний склад"]
     for name in ("Искра", "Бастион", "Коршун", "Кузнец"):
         assert any(name + " · Utility AI" in e["text"] for e in g.state()["events"])
     assert any(o.kind == "depot" and o.remaining for o in g.own(3))
