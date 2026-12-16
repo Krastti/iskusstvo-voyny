@@ -8,6 +8,7 @@ test("Lobby invitations work over private LAN and Radmin VPN", () => {
   for (const address of ["192.168.1.23", "10.1.1.1", "172.16.0.1", "172.31.0.2", "26.12.34.56", "127.0.0.2"])
     assert.equal(roomLink(" " + link(address) + "\n"), link(address));
   assert.match(networkMenu, /radmin\.bat/);
+  assert.match(networkMenu, /docker compose -f compose\.radmin\.yaml up --build -d --wait/);
   assert.match(networkMenu, /href="http:\/\/127\.0\.0\.1:8081\/"/);
 });
 

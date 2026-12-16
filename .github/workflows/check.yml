@@ -91,27 +91,38 @@ jobs:
             [pscustomobject]@{IPAddress="26.12.34.56"}
           }
           function docker.exe {
-            if ($env:LAN_MODE -ne "radmin" -or $env:LAN_IP -ne "26.12.34.56") { throw "Wrong address" }
-            if (($args -join " ") -ne "compose -f compose.lan.yaml up --build -d --wait") { throw "Wrong command" }
+            if ($env:LAN_IP -ne "26.12.34.56") { throw "Wrong address" }
+            if (($args -join " ") -ne "compose -f compose.radmin.yaml up --build -d --wait") { throw "Wrong command" }
             $global:LASTEXITCODE = 0
             $global:launched = $true
           }
           & ./scripts/radmin.ps1
           if (-not $global:launched) { throw "Launch skipped" }
-      - name: Validate Radmin configuration inside the backend without publishing a VPN port
+      - name: Start Radmin Compose and join via an isolated loopback alias
         env:
-          LAN_MODE: radmin
           LAN_IP: 26.12.34.56
         run: |
-          docker compose -f compose.lan.yaml config --quiet
-          docker compose -f compose.lan.yaml run --rm --no-deps -T backend /app/.venv/bin/python - <<'PY'
-          import asyncio
-          from app.main import app, lifespan
-          async def check():
-              async with lifespan(app):
-                  assert app.state.room.address == "26.12.34.56"
-          asyncio.run(check())
-          PY
+          if LAN_IP='' docker compose -f compose.radmin.yaml config --quiet; then
+            echo "Radmin configuration must require an explicit VPN address"
+            exit 1
+          fi
+          docker compose -f compose.radmin.yaml config --format json | python -c '
+          import json, os, sys
+          config = json.load(sys.stdin)
+          backend, web = (config["services"][name] for name in ("backend", "web"))
+          assert config["name"] == "iskusstvo-voyny-lan"
+          assert backend["environment"] == {
+              "RTS_LAN_MODE": "radmin", "RTS_LAN_IP": os.environ["LAN_IP"], "SQLITE_PATH": ":memory:",
+          }
+          assert not backend.get("ports") and not backend.get("volumes")
+          assert {(p["host_ip"], str(p["published"]), p["target"]) for p in web["ports"]} == {
+              ("127.0.0.1", "8081", 8081), (os.environ["LAN_IP"], "8081", 8080),
+          }'
+          LAN_IP=127.0.0.2 docker compose -f compose.lan.yaml down
+          sudo ip address add "$LAN_IP/32" dev lo
+          docker compose -f compose.radmin.yaml up --build -d --wait
+          uv run --project backend --locked python scripts/check-lan-ws.py --guest-ip "$LAN_IP"
+          docker compose -f compose.radmin.yaml down
       - name: Docker logs for failed checks
         if: failure()
         run: |
@@ -122,3 +133,4 @@ jobs:
         run: |
           docker compose down --volumes
           LAN_IP=127.0.0.2 docker compose -f compose.lan.yaml down --volumes
+          sudo ip address del 26.12.34.56/32 dev lo 2>/dev/null || true

@@ -170,6 +170,7 @@ if __name__ == "__main__":
                 host.page.goto("http://127.0.0.1:8080/")
                 host.page.get_by_role("button", name="Играть по сети").click()
                 host.page.get_by_text("radmin.bat", exact=True).wait_for()
+                host.page.get_by_text("docker compose -f compose.radmin.yaml up", exact=False).wait_for()
                 host.page.locator("#networkInvite").fill("http://26.1.2.3:8081/")
                 host.click("#networkJoin button")
                 host.page.get_by_text("Вставьте полную ссылку", exact=False).wait_for()

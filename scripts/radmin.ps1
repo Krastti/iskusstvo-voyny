@@ -8,9 +8,8 @@ if (-not (Get-Command docker.exe -ErrorAction SilentlyContinue)) {
 
 if ($Action -eq "stop") {
     # Compose still interpolates the file on down, even after the VPN is gone.
-    $env:LAN_MODE = "lan"
     $env:LAN_IP = "127.0.0.2"
-    docker.exe compose -f compose.lan.yaml down
+    docker.exe compose -f compose.radmin.yaml down
     exit $LASTEXITCODE
 }
 
@@ -24,9 +23,8 @@ if ($Addresses.Count -ne 1) {
     throw "Нужен один активный адаптер Radmin VPN с адресом 26.x.x.x. Подключитесь к частной сети и повторите запуск."
 }
 $env:LAN_IP = $Addresses[0]
-$env:LAN_MODE = "radmin"
 Write-Host "Radmin VPN: $($env:LAN_IP):8081. Поделитесь ссылкой из лобби только с друзьями."
-docker.exe compose -f compose.lan.yaml up --build -d --wait
+docker.exe compose -f compose.radmin.yaml up --build -d --wait
 if ($LASTEXITCODE -ne 0) { throw "Комната не запущена. Проверьте Docker Desktop и доступность порта 8081." }
 $Url = "http://127.0.0.1:8081/"
 Write-Host "Организатор: $Url"

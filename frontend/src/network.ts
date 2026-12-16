@@ -21,7 +21,9 @@ export const networkMenu = `
 </form>
 <section class="network-entry">
   <b>Я организатор</b>
-  <p>Для Radmin VPN в Windows запустите Docker Desktop и дважды нажмите <code>radmin.bat</code> в папке игры. Откроется окно создания комнаты.</p>
+  <p>Для Radmin VPN в Windows запустите Docker Desktop. В PowerShell из папки игры выполните команду, подставив свой адрес Radmin VPN:</p>
+  <pre>$env:LAN_IP='26.12.34.56'; docker compose -f compose.radmin.yaml up --build -d --wait</pre>
+  <p>Или запустите <code>radmin.bat</code>: он сам найдёт адрес и откроет окно создания комнаты.</p>
   <details><summary>Как запустить в домашней сети</summary>
     <p>В папке игры задайте адрес своего компьютера вместо примера и запустите сервер:</p>
     <code>PowerShell: $env:LAN_IP = "192.168.1.23"<br>Linux: export LAN_IP=192.168.1.23</code>

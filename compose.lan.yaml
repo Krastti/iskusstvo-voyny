@@ -1,4 +1,4 @@
-# LAN is private by default. Explicit Radmin mode binds only the selected VPN IP.
+# Private LAN. The Radmin entry point extends these services.
 # Neither service mounts the single-player volume.
 name: iskusstvo-voyny-lan
 services:
@@ -7,7 +7,6 @@ services:
     build: ./backend
     environment:
       SQLITE_PATH: ":memory:"
-      RTS_LAN_MODE: "${LAN_MODE:-lan}"
       RTS_LAN_IP: "${LAN_IP:?Set LAN_IP to the selected adapter IPv4 address}"
     healthcheck:
       test: ["CMD", "python", "-c", "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/api/health',timeout=2))['lan']"]
