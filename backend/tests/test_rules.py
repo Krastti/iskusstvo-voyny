@@ -195,7 +195,7 @@ def test_contact_resolution_no_first_mover_advantage_and_final_tick_draw():
         g.objects[1 + s].hp = 1
         g.spawn("heavy", 1 - s, home + 1).assign(dict(action="focus", target=1 + s, pos=home))
     g.observe()
-    g.tick = g.limit - 1
+    g.tick = 1800 * g.hz - 1
     g.step()
     assert not any(u.kind == "hq" for u in g.objects.values())
     assert g.result["winner"] == -1 and "одновременно" in g.result["reason"]
@@ -214,18 +214,18 @@ def test_last_headquarters_and_priority_over_clock():
     second.hp = 1
     g.spawn("runner", 0, second.pos + 1)
     g.observe()
-    g.tick = g.limit - 1
+    g.tick = 1800 * g.hz - 1
     g.step()
     assert g.result["winner"] == 0 and "штаб" in g.result["reason"]
 
 
-def test_limit_tiebreak_and_score():
-    for extra, winner in [(0, -1), (10, 0)]:
+def test_no_tiebreak_or_points_victory_at_old_limit():
+    for extra in (0, 10):
         g = game_without_ai()
         g.teams[0].stats["ore"] = extra
-        g.tick = g.limit - 1
+        g.tick = 1800 * g.hz - 1
         g.step()
-        assert g.result["winner"] == winner and "Очки" in g.result["reason"]
+        assert g.tick == 1800 * g.hz and not g.result
 
 
 def test_thirty_six_units_through_one_tile_never_overlap():

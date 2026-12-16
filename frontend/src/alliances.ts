@@ -1,3 +1,5 @@
+import { riverMarker } from "./world-events";
+import { seatOf } from "./lan-view";
 import type { Battlefield } from "./scene";
 import type { State, Point } from "./types";
 import { influence, knownBases } from "./board";
@@ -8,7 +10,7 @@ const playerMark = {name:"Игрок", color:"#f2ffdd", mark:"M16 1 30 16 16 31 
 type Context = CanvasRenderingContext2D;
 
 function emblem(ctx: Context, s: State, side: number, x: number, y: number, size: number) {
-  const who = side === 0 && s.options.mode === "play" ? playerMark : generals[profileFor(s.options,side)];
+  const who = (side === 0 && s.options.mode === "play" || s.lan?.players[seatOf(s,side)]) ? playerMark : generals[profileFor(s.options,side)];
   const mark = paths.get(who.mark) ?? new Path2D(who.mark);
   paths.set(who.mark, mark);
   ctx.save();
@@ -115,6 +117,7 @@ function overview(ctx:Context,s:State,scene:Battlefield,ground:HTMLCanvasElement
     ctx.strokeStyle=s.post.visible && s.post.owner!=null ? sideColors[s.post.owner] : "#ffe590";
     ctx.lineWidth=2; ctx.fillRect(-5,-5,10,10); ctx.strokeRect(-5,-5,10,10); ctx.restore();
   }
+  riverMarker(ctx,s,scale,8);
   for(const b of bases) {
     const [x,y] = loc(b.pos);
     ctx.save(); ctx.translate(x,y);
@@ -129,7 +132,7 @@ function overview(ctx:Context,s:State,scene:Battlefield,ground:HTMLCanvasElement
   ctx.fillStyle="#dafff1";ctx.font="bold 12px system-ui";
   ctx.fillText("КАРТА АЛЬЯНСОВ",left,top-8);
   ctx.font="11px system-ui";ctx.fillStyle="#abc9c7";
-  ctx.fillText("Колесо ↑  к полю    ·    ЛКМ  перейти к точке",left,top+span+17,span);
+  ctx.fillText("M  к полю    ·    ЛКМ  перейти к точке",left,top+span+17,span);
   if (!sidebar) return;
   const x = left+span+25, y = top+14;
   ctx.fillStyle="#cfe5df"; ctx.font="bold 13px system-ui";
@@ -141,8 +144,8 @@ function overview(ctx:Context,s:State,scene:Battlefield,ground:HTMLCanvasElement
     ctx.fillStyle=sideColors[team]; ctx.fillRect(x,line-10,4,14);
     emblem(ctx,s,i,x+18,line-3,18);
     ctx.font="bold 12px system-ui";
-    const name = i===0 && s.options.mode==="play" ? "Вы" : generals[profileFor(s.options,i)].name;
-    ctx.fillText((allied?"К"+(team+1)+"  ·  ":"")+(i+1)+"  "+name+(s.eliminated.includes(i)?"  ×":""),x+34,line,sidebar-55);
+    const name = i===0 && s.options.mode==="play" ? "Вы" : s.lan?.players[seatOf(s,i)] ?? generals[profileFor(s.options,i)].name;
+    ctx.fillText((allied?"К"+(team+1)+"  ·  ":"")+(seatOf(s,i)+1)+"  "+name+(s.eliminated.includes(i)?"  ×":""),x+34,line,sidebar-55);
   });
   const help = ["◇  Торговый пост   ·   ▪  Жилы", "Пунктир у штаба: замечен ранее", "Границы — оценка по штабам", "Тёмные клетки — вне обзора"];
   ctx.font="11.5px system-ui";ctx.fillStyle="#99b7b9";
@@ -156,11 +159,12 @@ export function drawStandards(canvas:HTMLCanvasElement,s:State,scene:Battlefield
   const ratio = Math.min(2,window.devicePixelRatio || 1);
   const {center, scale}=scene.listener();
   // Do not upload a full transparent layer on every simulation tick. In the
-  // isometric view it only changes with the camera or a visible headquarters.
+  // isometric view it only changes with the camera, a visible HQ or a public forecast.
   const flags = scene.overview ? [] : s.entities.filter(e => e.kind === "hq" &&
     e.progress === 1 && s.fog[e.pos[1]*s.size + e.pos[0]] === "2");
   const content = scene.overview ? s.tick : flags.map(e => e.side + "." + e.pos).join("/");
-  const key = [s.match,w,h,ratio,...center,scale,scene.overview,content].join(":");
+  const event = s.result ? null : s.worldEvent;
+  const key = [s.match,w,h,ratio,...center,scale,scene.overview,content,event?.pos,event?.phase].join(":");
   if (stamps.get(canvas) === key) return;
   stamps.set(canvas,key);
   if (canvas.width!==Math.round(w*ratio) || canvas.height!==Math.round(h*ratio)) {
@@ -175,6 +179,10 @@ export function drawStandards(canvas:HTMLCanvasElement,s:State,scene:Battlefield
     return;
   }
   canvas.setAttribute("aria-label","Знамёна штабов");
+  if (event) {
+    const location = scene.banner([event.pos%s.size, Math.floor(event.pos/s.size)]);
+    riverMarker(c,s,location,11);
+  }
   for (const e of flags) {
     const [x,y]=scene.banner(e.pos);
     if(x>-32&&y>0&&x<w&&y<h+28)standard(c,s,e.side,x,y);

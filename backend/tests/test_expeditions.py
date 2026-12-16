@@ -127,6 +127,10 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
     g.observe()
     assert g.tick == g.hz * 119 and not g.issue(0, "early", action)[0]
     step(g, g.hz)
+    if kind == "sun":
+        assert not g.issue(0, "unmarked", action)[0]
+        g.teams[0].drone = dict(pos=dest, origin=g.board.homes[0], start=g.tick, end=g.tick+g.hz)
+        g.observe()
     assert g.issue(0, "use", action)[0]
     assert not g.issue(0, "again", action)[0]
     warning, = public_world(g, 1)["effects"]

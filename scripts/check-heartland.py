@@ -18,6 +18,7 @@ parser.add_argument("--seeds", nargs="+", type=int, default=[17, 42, 91])
 parser.add_argument("--modes", nargs="+", default=["duel", "ffa", "teams", "eight", "pairs"])
 parser.add_argument("--legacy-slot", type=Path)
 parser.add_argument("--measure", action="store_true")
+parser.add_argument("--seconds", type=int, default=3601, help="Observation only; no result is inferred")
 parser.add_argument("--maps-only", action="store_true")
 parser.add_argument("--legacy-hire", action="store_true", help="Control: only delay hire to 15:00, in this process")
 parser.add_argument("--profiles", nargs="+", help="A fixed roster, in player order")
@@ -41,16 +42,28 @@ from app.heartland import opening_budget
 def benchmark(game):
     snapshot = game.dump()
     samples = {}
-    for speed in (1, 4):
+    final = None
+    for speed in (1, 4, 8):
         clone = Game.restore(snapshot)
         clone.speed = speed
         costs = []
         for _ in range(60 * clone.hz):
+            if clone.result:
+                raise RuntimeError("The chosen match ended before the required 60 simulated seconds")
             start = time.perf_counter_ns()
             clone.step()
             costs.append((time.perf_counter_ns() - start) / 1e6)
-        samples[speed] = [round(statistics.mean(costs), 2), round(statistics.median(costs), 2),
-                          round(sorted(costs)[int(.95 * len(costs))], 2)]
+        clone.speed = game.speed
+        if final is None:
+            final = clone.dump()
+        else:
+            assert final == clone.dump(), "Changing playback speed must not change simulation"
+        ordered = sorted(costs)
+        samples[speed] = dict(mean=round(statistics.mean(costs), 2),
+                              median=round(statistics.median(costs), 2),
+                              p95=round(ordered[int(.95 * len(costs))], 2),
+                              p99=round(ordered[int(.99 * len(costs))], 2), worst=round(max(costs), 2),
+                              samples=len(costs), over_budget=sum(t > 1000 / (speed * game.hz) for t in costs))
     samples["units"] = sum(u.unit for u in game.actors.values())
     return samples
 
@@ -67,7 +80,7 @@ def trial(seed, layout):
     summary.update(profiles=[t.profile for t in game.teams], delayed_hire=args.legacy_hire)
     first, orders = {}, Counter()
     seen = 0
-    while not game.result:
+    while not game.result and game.tick < args.seconds * game.hz:
         game.step()
         if game.tick == game.hz * 30 and args.legacy_slot and layout == "duel" and seed == args.seeds[0]:
             if args.legacy_slot.exists():
@@ -95,7 +108,7 @@ def trial(seed, layout):
         if args.measure and game.tick == 300 * game.hz and b.size == 256:
             summary["step_ms"] = benchmark(game)
     summary.update(first=first, orders=dict(orders), seconds=game.tick / game.hz,
-                   ruler=game.result["winner"], reason=game.result["reason"])
+                   ruler=game.result and game.result["winner"], reason=game.result and game.result["reason"])
     return summary
 
 

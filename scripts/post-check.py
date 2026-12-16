@@ -22,7 +22,7 @@ def trial(args):
     changes, actors = [], [[] for _ in profiles]
     goals = [""] * len(profiles)
     owner, captures = None, 0
-    while not g.result:
+    while not g.result and g.tick < 3601 * g.hz:
         g.step()
         if owner != g.market["owner"]:
             owner = g.market["owner"]
@@ -40,7 +40,7 @@ def trial(args):
     return [layout, seed, int(enabled), min(changes, default="-"), len(changes),
             statistics.median(intervals) if intervals else "-", captures,
             sum(e["data"]["action"] == "exchange" and e["ok"] for e in g.log),
-            g.tick / g.hz, g.result["winner"], sum(not e["ok"] for e in g.log),
+            g.tick / g.hz, g.result["winner"] if g.result else "playing", sum(not e["ok"] for e in g.log),
             "/".join("+".join(t.upgrades) for t in g.teams),
             "/".join(str(sum(e["side"] == i and e["ok"] and e["data"]["action"] in
                             ("drone", "transport", "prepare") for e in g.log)) for i in range(len(profiles)))]

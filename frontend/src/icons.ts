@@ -1,5 +1,9 @@
 // Small original line glyphs, always paired with a label or accessible name.
 const paths: Record<string, string> = {
+  mine: "M3 21V9l4-5h10l4 5v12h-4V11H7v10z M5 10h14 M10 15l-1 6m5-6 1 6 M10 18h4",
+  mining: "M4 20 17 7 M8 4q9-2 12 9 M12 2l10 10 M3 16l5 5",
+  district1: "M3 9V3h6 M15 3h6v6 M21 15v6h-6 M9 21H3v-6 M8 16v-6l4-3 4 3v6z",
+  district2: "M3 8V3h5 M16 3h5v5 M21 16v5h-5 M8 21H3v-5 M7 12l5-5 5 5-5 5z M3 3l4 4m14-4-4 4m4 14-4-4M3 21l4-4",
   charter: "M5 22V2m1 2h13l-3 4 3 4H6 M12 18h8m-4-4v8",
   coordination: "M3 11a9 9 0 0 1 18 0 M7 11a5 5 0 0 1 10 0 M12 11v9m-4 0h8",
   platform: "M3 19h18v3H3z M6 18v-5h12v5 M12 13V7m-5 3 5-6 5 6 M3 9l3-6m15 6-3-6",

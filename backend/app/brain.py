@@ -12,7 +12,7 @@ from .balance import (
 )
 from . import balance as rules
 from .grid import grid
-from .modern_brain import ModernPolicy
+from .adaptive_brain import AdaptivePolicy
 
 
 @dataclass(frozen=True)
@@ -32,10 +32,12 @@ PROFILES = {
     "cedar": Profile(68, 61, 7, 31),
     "granite": Profile(78, 63, 5, 16),
     "amber": Profile(58, 65, 5, 21),
+    "echo": Profile(61, 69, 5, 22),
+    "swift": Profile(75, 58, 4, 17),
 }
 
 
-class Commander(ModernPolicy):
+class Commander(AdaptivePolicy):
     def position(self, obj):
         return self.geo.cell(*obj["pos"])
 
@@ -63,7 +65,8 @@ class Commander(ModernPolicy):
         self.period, self.group, self.workers = LEVELS[view["options"]["difficulty"]]
         self.profile = profile
         self.weights = PROFILES[profile]
-        if profile == "forge":
+        self.adaptive = self.team.get("industry", False)
+        if profile == "forge" and not self.adaptive:
             self.workers += 2
         self.mem = memory.copy()
         self.mem.pop("intent", None)
@@ -87,17 +90,19 @@ class Commander(ModernPolicy):
         self.modern = view["generator"] >= 5
         self.prices = rules.MODERN_PRODUCTS if self.modern else PRODUCTS
         if self.campaign:
-            self.prices = rules.campaign_products(self.team["sunUses"])
+            self.prices = (rules.campaign_products(self.team["sunUses"], True) if self.adaptive
+                           else rules.campaign_products(self.team["sunUses"]))
         self.pioneer = view["generator"] >= 3 and profile in ("kite", "forge")
         self.upgrades = self.team["upgrades"] + [t["product"] for u in self.built for t in u["queue"]]
         self.occupied = {self.position(u) for u in view["entities"]}
-        self.blocks = set(view["walls"]) | {
-            self.position(u) for u in view["entities"] if u["kind"] not in UNITS
-        }
+        self.blocks = set(view["walls"])
+        self.blocks.update(self.position(u) for u in view["entities"] if u["kind"] not in UNITS)
         self.orders = []
         self.main, self.alt = view["gates"]
-        self.crossings = {p // self.geo.size: p for p in view["crossings"]}
-        if self.crossings:
+        self.transposed = view.get("transposed", False)
+        self.crossings = {(p % self.geo.size if self.transposed else p // self.geo.size): p
+                          for p in view["crossings"]}
+        if len(self.crossings) >= 2:
             self.main, self.alt = sorted(
                 self.crossings, key=lambda y: self.geo.dist(self.home, self.crossings[y])
             )[:2]
@@ -133,7 +138,8 @@ class Commander(ModernPolicy):
         return True
 
     def pass_at(self, y):
-        return self.crossings.get(y, self.geo.cell(self.geo.size // 2 - 1, y))
+        mid = self.geo.size // 2 - 1
+        return self.crossings.get(y, self.geo.cell(y, mid) if self.transposed else self.geo.cell(mid, y))
 
     def scout_choice(self):
         """One scout maps a pass; redirect the force when that pass is contested."""
@@ -347,7 +353,7 @@ class Commander(ModernPolicy):
             self.develop()
         return self.orders, self.mem, goal, reason, label
 
-    def build(self, worker, kind, anchor):
+    def build(self, worker, kind, anchor, *, site_allowed=None):
         slots = [
             p
             for p in self.geo.around(anchor, 6)
@@ -363,10 +369,18 @@ class Commander(ModernPolicy):
             and (kind == "port" or self.geo.dist(p, anchor) >= 2)
             and (kind != "port" or any(q in self.view["sea"] for q in self.geo.adj[p]))
             and all(self.geo.dist(p, self.position(u)) > 1 for u in self.structures)
+            and (site_allowed is None or site_allowed(p))
         ]
-        for p in sorted(
-            slots, key=lambda p: (self.geo.dist(p, anchor), self.geo.dist(self.position(worker), p), p)
-        ):
+        def priority(p):
+            distance = self.geo.dist(p, anchor)
+            if self.adaptive and kind not in ("port", "hq"):
+                # An HQ ring of Manhattan distance two traps returning workers.
+                # Prefer the district rim and leave busy access lanes open.
+                distance = (9 * (distance <= 2) + distance
+                            + 3 * sum(q in self.occupied for q in self.geo.adj[p]))
+            return distance, self.geo.dist(self.position(worker), p), p
+
+        for p in sorted(slots, key=priority):
             if (
                 self.geo.preserves_access(p, self.blocks)
                 and self.geo.route(self.position(worker), p, self.blocks, adjacent=True) is not None

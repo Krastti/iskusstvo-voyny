@@ -1,4 +1,4 @@
-"""Trace complete, unmodified matches. No test economy, seeded scenarios or extra vision."""
+"""Trace unmodified matches for a bounded observation period. No test economy, seeded scenarios or extra vision."""
 import argparse
 from collections import Counter
 import json
@@ -22,7 +22,7 @@ def snapshot(game, path):
     return loaded
 
 
-def trace(seed, layout, profiles, path):
+def trace(seed, layout, profiles, path, seconds=3601):
     g = Game(dict(mode="watch", seed=seed, layout=layout, profiles=profiles, map="frontier"))
     actions = Counter()
     seen = set()
@@ -38,7 +38,7 @@ def trace(seed, layout, profiles, path):
         log.append([round((g.tick-1)/g.hz, 1), g.teams[side].profile, label, detail])
         return True
 
-    while not g.result:
+    while not g.result and g.tick < seconds * g.hz:
         g.step()
         save = False
         for item in g.log[orders:]:
@@ -93,7 +93,7 @@ def trace(seed, layout, profiles, path):
                     save |= note("working again", i)
                 if bases > 1:
                     save |= note("second HQ", i)
-        if save or g.tick == g.limit - 1:
+        if save or g.tick == seconds * g.hz - 1:
             g = snapshot(g, path)
             actions["restart"] += 1
     return dict(seed=seed, layout=layout, profiles=[t.profile for t in g.teams], end=g.tick/g.hz,
@@ -106,9 +106,10 @@ if __name__ == "__main__":
     p.add_argument("layout", choices=["duel", "teams", "ffa", "eight", "pairs"])
     p.add_argument("seed", type=int)
     p.add_argument("profiles", nargs="*")
+    p.add_argument("--seconds", type=int, default=3601, help="Observation only; null result means still playing")
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        result = trace(args.seed, args.layout, args.profiles or None, Path(work) / "probe.sqlite3")
+        result = trace(args.seed, args.layout, args.profiles or None, Path(work) / "probe.sqlite3", args.seconds)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         if result["rejected"]:
             sys.exit(1)

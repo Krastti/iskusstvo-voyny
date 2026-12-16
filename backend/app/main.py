@@ -1,4 +1,4 @@
-"""Local single-player endpoint. No global ticking task: loss of control freezes time."""
+"""Single-player sessions freeze on disconnect. An opt-in LAN instance has its own clock."""
 
 import asyncio
 from contextlib import asynccontextmanager, suppress
@@ -12,20 +12,25 @@ from uuid import uuid4
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from .balance import VERSION, rules
+from .balance import SPEEDS, VERSION, rules
 from .orders import Refused, require
 from .model import public_world
+from .lan import Room
 from .simulation import Game
 from .storage import Store
 
 
 @asynccontextmanager
 async def lifespan(app):
-    app.state.store = Store(os.environ.get("SQLITE_PATH", "game.sqlite3"))
+    lan_ip = os.environ.get("RTS_LAN_IP")
+    app.state.room = Room(lan_ip) if lan_ip is not None else None
+    app.state.store = Store(":memory:" if app.state.room else os.environ.get("SQLITE_PATH", "game.sqlite3"))
     app.state.owner = None
     try:
         yield
     finally:
+        if app.state.room:
+            await app.state.room.shutdown()
         app.state.store.close()
 
 
@@ -35,7 +40,7 @@ app = FastAPI(title="Искусство войны", lifespan=lifespan, docs_url
 @app.get("/api/health")
 async def health():
     (version,) = app.state.store.db.execute("SELECT sqlite_version()").fetchone()
-    return dict(status="ok", game="iskusstvo-voyny", rules=VERSION, sqlite=version)
+    return dict(status="ok", game="iskusstvo-voyny", rules=VERSION, sqlite=version, lan=app.state.room is not None)
 
 
 class Session:
@@ -51,6 +56,7 @@ class Session:
         self.accumulated = 0.0
         self.delta = False
         self.stock = None
+        self.terrain_revision = None
 
     def snapshot(self):
         # A regular 256² observer frame repeats ~1 MB of coast, walls and
@@ -59,6 +65,9 @@ class Session:
         game = self.game
         if not self.delta:
             return dict(game.state(), match=self.match)
+        if self.terrain_revision != game.terrain_revision:
+            self.stock = None  # Ship changed crossings in a fresh base frame.
+            self.terrain_revision = game.terrain_revision
         stock = {u.id: u.hp for u in game.resources.values() if u.kind != "wood" or u.hp}
         previous, self.stock = self.stock, stock
         if previous is None:
@@ -103,6 +112,13 @@ class Session:
         self.accumulated = 0.0
         return "Матч готов", self.snapshot()
 
+    def accrue(self, now):
+        # Account for the previous interval at its original speed even if the
+        # host changes speed or pauses between two simulation wakeups.
+        if not self.game.paused:
+            self.accumulated += (now - self.last) * (self.game.hz * self.game.speed)
+        self.last = now
+
     def handle(self, data):
         kind = data.get("type")
         if kind == "list":
@@ -131,20 +147,24 @@ class Session:
             require(len(self.pending) < 64, "Дождитесь следующего шага")
             self.pending.append((data["id"], data["command"]))
             return None
-        if kind == "surrender":
-            game.surrender()
+        if kind in ("surrender", "end"):
+            if kind == "end":
+                game.end_by_host()
+            else:
+                game.surrender()
             self.store.save(game, self.match)
         elif kind == "pause":
             require(type(data.get("paused")) is bool, "Выберите режим паузы")
+            self.accrue(monotonic())
             game.paused = data["paused"]
-            self.last = monotonic()  # never charge the player for wall time spent paused
             if game.paused:
                 self.preserve()
         elif kind == "speed":
             require(
-                type(data.get("speed")) in (float, int) and data["speed"] in (0.5, 1, 2, 4),
-                "Поддерживается скорость 0,5×, 1×, 2× или 4×",
+                type(data.get("speed")) in (float, int) and data["speed"] in SPEEDS,
+                "Поддерживается скорость 0,5×, 1×, 2×, 4× или 8×",
             )
+            self.accrue(monotonic())
             game.speed = data["speed"]
         else:
             raise Refused("Неизвестный запрос")
@@ -165,7 +185,7 @@ class Session:
             uid = data["id"]
             require(uid not in self.seen, "Запрос уже обработан")
             self.seen.add(uid)
-            if data.get("type") in ("pause", "start", "load", "surrender", "leave", "resume"):
+            if data.get("type") in ("pause", "start", "load", "surrender", "end", "leave", "resume"):
                 for identifier, _ in self.pending:
                     await self.ack(identifier, False, "Приказ снят при смене состояния матча")
                 self.pending.clear()
@@ -183,17 +203,16 @@ class Session:
 
     async def advance(self):
         now = monotonic()
-        elapsed, self.last = now - self.last, now
         game = self.game
         if not game or game.paused or game.result:
             return None
         rate = game.hz * game.speed
-        self.accumulated += elapsed * rate
+        self.accrue(now)
         changed = False
         # Service incoming commands and pause/speed changes even if the
-        # machine falls behind at ×4. Carry time debt, never skip a game tick.
+        # machine falls behind at ×8. Carry time debt, never skip a game tick.
         steps = 0
-        while self.accumulated >= 1 and not game.result and (not game.sea or steps < 8):
+        while self.accumulated >= 1 and not game.result and steps < 8:
             steps += 1
             requests, self.pending = self.pending, []
             answers = game.step(requests)
@@ -248,9 +267,13 @@ async def play(ws: WebSocket):
         allowed = not origin or (source.scheme in {"http", "https"} and source.netloc == host)
     except ValueError:
         allowed = False
-    if not allowed:
+    room = app.state.room
+    if not allowed or room and not room.allow(ws):
         await ws.close(code=1008)
         return
     await ws.accept()
     with suppress(WebSocketDisconnect):
-        await Session(ws).run()
+        if room:
+            await room.serve(ws)
+        else:
+            await Session(ws).run()

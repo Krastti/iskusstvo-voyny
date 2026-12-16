@@ -31,7 +31,7 @@ def test_watershed_crossings_seams_and_opening_costs(seed, layout):
     assert set(map(geo.mirror, b.walls)) != b.walls
     assert {geo.mirror(p) for p in sources} != sources.keys()
     assert {geo.mirror(p) for p in b.homes} != set(b.homes)
-    # River is a single component from north edge to south; remove
+    # River is a single component from one edge to its opposite; remove
     # crossings and there must be no alternative path across the water.
     river = set(b.river)
     visit, seen = [b.river[0]], {b.river[0]}
@@ -41,7 +41,8 @@ def test_watershed_crossings_seams_and_opening_costs(seed, layout):
                 visit.append(q)
                 seen.add(q)
     assert seen == river
-    assert min(river) < b.size and max(river) >= b.size * (b.size - 1)
+    axis = {p % b.size if b.transposed else p // b.size for p in river}
+    assert axis == set(range(b.size))
     left, right = b.homes[:2]
     path = geo.route(left, right, blocked, adjacent=True)
     assert path and set(path).intersection(b.bridges)
@@ -208,7 +209,8 @@ def test_speed_only_controls_wall_time_and_ai_uses_both_new_resources():
     from app.frontier import candidate, validate
     board = next(b for i in range(32) if validate(b := candidate(42, i, "duel", version=4)))
     a, b = [Game(dict(mode="watch", seed=42, map="frontier"), board=board) for _ in range(2)]
-    b.speed = 4
+    a.speed = 1
+    b.speed = 8
     for _ in range(180 * a.hz):
         a.step()
         b.step()

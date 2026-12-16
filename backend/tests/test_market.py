@@ -8,8 +8,8 @@ from app.model import public_world
 from app.simulation import Game
 
 
-def scenario(layout="duel"):
-    g = Game(dict(layout=layout, map="frontier", seed=42))
+def scenario(layout="duel", *, legacy=None):
+    g = legacy(layout=layout, seed=42) if legacy else Game(dict(layout=layout, map="frontier", seed=42))
     for team in g.teams:
         team.profile = "human"
     g.tick = g.truce_until
@@ -83,8 +83,8 @@ def test_allies_share_control_but_not_cost_or_cooldown():
     assert plaza(g, None)["owner"] == 0
 
 
-def test_ffa_reacts_to_lost_post_without_access_to_hidden_owner():
-    g = scenario("ffa")
+def test_ffa_reacts_to_lost_post_without_access_to_hidden_owner(legacy_game):
+    g = scenario("ffa", legacy=legacy_game)
     old = garrison(g, 2)
     capture(g)
     assert g.market["owner"] == 2
@@ -102,8 +102,8 @@ def test_ffa_reacts_to_lost_post_without_access_to_hidden_owner():
         assert Commander(public_world(g, 2), 2, profile, memory, g.rng).strategy()[2] == goal
 
 
-def test_seen_crossing_reopens_without_rapid_plan_switching():
-    g = scenario()
+def test_seen_crossing_reopens_without_rapid_plan_switching(legacy_game):
+    g = scenario(legacy=legacy_game)
     scout, enemy = g.own(0)[1], g.own(1)[1]
     def plan(memory):
         g.observe()

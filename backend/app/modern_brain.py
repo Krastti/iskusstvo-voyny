@@ -50,14 +50,15 @@ def beach_room(geo, dest, sea, blocks, occupied, count):
 
 class ModernPolicy(CampaignPolicy):
     def modern_strategy(self):
-        plan = ECON[self.profile]
-        if self.campaign and self.profile == "granite":
-            plan = dict(plan, gold=135)  # Make payroll before the market opens.
-        reaction = self.profile_reaction()
-        if self.time % self.period and reaction is None:
-            return self.orders, self.mem, self.mem.get("goal", ""), self.team.get("reason", ""), ""
-        if self.time % self.period:
-            return self.tactical_reaction(reaction)
+        if not self.adaptive:
+            plan = ECON[self.profile]
+            if self.campaign and self.profile == "granite":
+                plan = dict(plan, gold=135)  # Make payroll before the market opens.
+            reaction = self.profile_reaction()
+            if self.time % self.period and reaction is None:
+                return self.orders, self.mem, self.mem.get("goal", ""), self.team.get("reason", ""), ""
+            if self.time % self.period:
+                return self.tactical_reaction(reaction)
         self.stock = Counter(u["kind"] for u in self.structures)
         self.ready = Counter(u["kind"] for u in self.built)
         self.techs = set(self.team["upgrades"])
@@ -81,12 +82,18 @@ class ModernPolicy(CampaignPolicy):
 
         self.held_slots = 0
         if self.campaign:
+            if self.adaptive and not self.economy:
+                self.mem.update(terrainRevision=self.view.get("terrainRevision", 0), gathering=[], plan=["worker"],
+                                budget=self.cost("worker"), threatened=bool(self.danger))
+                self.mem.pop("rethink", None)
             if recovering := self.restore_workers():
                 return recovering
             self.hold_budget()
             seams = set(self.view["heart"])
             self.seams = [u for u in self.view["entities"] if u["kind"] in rules.RESOURCES
                           and u["hp"] and self.position(u) in seams]
+        if self.adaptive:
+            return self.adaptive_strategy()
         if self.base:
             self.exchange_wood()
             self.plan_technology(plan)
@@ -97,20 +104,27 @@ class ModernPolicy(CampaignPolicy):
             self.plan_abilities()
         if reaction:
             return self.tactical_reaction(reaction)
-        goal, reason, target = self.modern_goal()
+        return self.deploy(*self.modern_goal())
+
+    def deploy(self, goal, reason, target):
         label = "без нового передвижения"
         reserved = {i for order in self.orders for i in order["ids"]} | self.naval_stage
         changed = (goal, target) != (self.mem.get("goal"), self.mem.get("target"))
+        waiting = self.mem.pop("dispatch", ()) if self.adaptive else ()
         if target is not None:
             members = [u for u in self.friends if u["id"] not in reserved
-                       and (changed or u["order"] == "Свободен")]
+                       and (changed or u["order"] == "Свободен" or u["id"] in waiting)]
+            if self.adaptive:
+                # A squad already at its destination does not need repeated path resets.
+                members = [u for u in members if str(u["id"]) not in self.mem.get("resting", {})
+                           and (self.geo.dist(self.position(u), target) > 2 or changed and u["order"] != "Свободен")]
             if goal in ("К торговому посту", "Береговая разведка"):
                 members = members[:3 if self.profile == "granite" else 2] if changed else members[:1]
             elif goal == "Оборона штаба":
                 members = members[:self.group]
-            elif goal in ("Поздняя разведка", "Разведка центра"):
+            elif goal in ("Поздняя разведка", "Разведка центра", "Обход"):
                 members = [min(members, key=lambda u: (u["kind"] != "scout", u["id"]))] if members else []
-            elif goal == "Отход из центра":
+            elif goal == "Отход из центра" and not self.adaptive:
                 members = [u for u in members if self.geo.dist(self.position(u), self.post["pos"]) < 23]
             elif goal == "Держу резерв" or (goal == "Изучение технологий" and self.truce):
                 members = []
@@ -119,6 +133,15 @@ class ModernPolicy(CampaignPolicy):
             if members:
                 action = "move" if self.truce or goal in ("Береговая разведка", "Поздняя разведка",
                                                         "Разведка центра", "Отход из центра") else "advance"
+                if self.adaptive and self.geo.size == 256:
+                    # Each remote order invokes a full path check for each
+                    # member. Keep nearby reactions immediate and spread only
+                    # long trips across successive councils.
+                    distant = [u for u in members if self.geo.dist(self.position(u), target) > 62]
+                    if len(distant) > 2:
+                        later = [u["id"] for u in distant[2:]]
+                        self.mem["dispatch"] = later
+                        members = [u for u in members if u["id"] not in later]
                 self.orders.append(self.command(action, members, target))
                 label = f"{action}: {len(members)}"
         self.mem.update(goal=goal, target=target)
@@ -542,6 +565,9 @@ class ModernPolicy(CampaignPolicy):
         weights = {"guard": 50 + self.weights.defence//5, "runner": 36 + self.weights.initiative//5,
                    "scout": 45 + 32*(self.profile == "kite"), "heavy": 70 + 45*(self.profile == "amber"),
                    "medic": 51 if len(self.friends) >= 4 else 20}
+        if self.adaptive:
+            weights["scout"] = 48 + 7*(self.profile == "kite")
+            weights["heavy"] = 65 + 7*(self.profile == "amber")
         weights["medic"] -= existing["medic"] * 38
         weights["scout"] -= existing["scout"] * 33
         scores = {k: weights[k] - existing[k] * 6 for k in options
@@ -594,7 +620,8 @@ class ModernPolicy(CampaignPolicy):
 
     def plan_navies(self):
         sea = self.view.get("sea")
-        if not sea or not self.friends or self.time < 75:
+        if (not sea or not self.friends or self.time < 75
+                or self.adaptive and self.time < self.mem.get("nextHarborCheck", 0)):
             return
         if self.team.get("ship"):
             return
@@ -612,6 +639,8 @@ class ModernPolicy(CampaignPolicy):
                 reached = [(len(path), p) for p in nearest
                            if (path := self.geo.route(self.home, p, self.blocks, budget=1800)) is not None]
                 if not reached:
+                    if self.adaptive:
+                        self.mem["nextHarborCheck"] = self.time + 60
                     return
                 origin = min(reached)[1]
                 self.mem.update(coast=origin, coastAfter=self.time + 50)
@@ -622,7 +651,8 @@ class ModernPolicy(CampaignPolicy):
         cached = self.mem.get("shippingPlan")
         if not cached or cached[0] != key or self.time >= cached[1]:
             dest = self.sea_shortcut(origin, target, sea)
-            cached = [key, self.time + 30, dest]
+            check_after = 85 if self.adaptive and dest is None else 30
+            cached = [key, self.time + check_after, dest]
             self.mem["shippingPlan"] = cached
         else:
             dest = cached[2]

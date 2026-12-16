@@ -3,9 +3,12 @@
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-VERSION = "local-7"
-ISLAND_LIMIT = 60 * 60
+VERSION = "local-8"
+SPEEDS = (0.5, 1, 2, 4, 8)
 BUILD_RADIUS = {80: 14, 128: 18, 256: 32}
+DISTRICT_RADII = (3, 5, 8)
+MINE_PERIOD, MINE_YIELD = 8, 3
+ANNEX_HP, ANNEX_FORCE = 1550, 2
 HQ_PERIOD, HQ_ORE, HQ_WOOD = 60, 20, 8
 UPKEEP_PERIOD = 30
 UPKEEP = {"heavy": 2, "shooter": 1}
@@ -16,7 +19,6 @@ SUN_STEP = dict(ore=32, crystal=10, oil=8)
 # projectile, trajectory, real-world equipment or continuous tracking.
 SUPPORT = dict(unlock=480, radius=2, points=44, cooldown=45)
 SIZE = 64
-LIMIT = 30 * 60
 MAX_POP = 100
 MAX_QUEUE = 8
 MAX_ORDERS = 12
@@ -25,7 +27,7 @@ INITIAL = (155, 55)
 SUPPLY = {"hq": 12, "house": 8, "factory": 0, "depot": 0, "lab": 0}
 NEW_BUILDINGS = ("academy", "well", "station", "airfield", "silo")
 SUPPLY.update(dict.fromkeys(NEW_BUILDINGS, 0))
-CIVIL_BUILDINGS = ("yard", "barracks", "tower", "port", "platform")
+CIVIL_BUILDINGS = ("yard", "barracks", "tower", "port", "platform", "mine")
 SUPPLY.update(dict.fromkeys(CIVIL_BUILDINGS, 0))
 MODERN_SUPPLY = dict(SUPPLY, hq=0, house=0, barracks=6)
 BASE_SLOTS = 8
@@ -33,7 +35,7 @@ START_WOOD = 90
 SHIPPING = dict(pickup=7, seats=8, speed=5)
 HELI_RADIUS = {80: 22, 128: 32, 256: 42}
 MINING = {"crystal": "gemcraft", "gold": "goldcraft"}
-YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks", "platform")
+YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks", "platform", "mine")
 # Guaranteed starting deposits stay separate: surface oil requires exploration.
 DEPOSITS = ("ore", "crystal", "wood", "gold")
 RESOURCES = (*DEPOSITS, "oil")
@@ -73,9 +75,11 @@ UNITS += ("shooter",)  # Exclusive to the post, never a factory job.
 TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt",
         "reach1": "standard", "reach2": "reach1"}
 JOBS["academy"] = (*TECH, "coordination")
-JOBS["yard"] = (*MINING.values(), "charter")
+JOBS["yard"] = (*MINING.values(), "charter", "mining", "district1", "district2")
+INDUSTRY_ONLY = ("mine", "mining", "district1", "district2")
 CAMPAIGN_ONLY = ("coordination", "charter", "platform")
-CAMPAIGN_NEEDS = dict(hq="charter", charter="gemcraft", coordination="drilling", platform="coordination")
+CAMPAIGN_NEEDS = dict(hq="charter", charter="gemcraft", coordination="drilling", platform="coordination",
+                      mining="gemcraft", mine="mining", district1="gemcraft", district2="district1")
 JOBS["port"] = ("ship",)
 UPGRADES += JOBS["yard"]
 UPGRADES += JOBS["academy"]
@@ -185,6 +189,12 @@ PRODUCTS = {
     "power": Price("Усиление", 75, 45, 40, "Отряды наносят на 2 урона больше за контакт."),
 }
 PRODUCTS.update(
+    mining=Price("Шахтное дело", 30, 24, 32, "Позволяет строить железные шахты у штабов.", wood=28),
+    mine=Price("Железная шахта", 20, 14, 30,
+               f"Одна на действующий штаб. Один рабочий даёт {MINE_YIELD} железа каждые {MINE_PERIOD} с.",
+               275, wood=42),
+    district1=Price("Застройка I", 15, 20, 25, f"Радиус стройки у каждого штаба: {DISTRICT_RADII[1]} кл.", wood=35),
+    district2=Price("Застройка II", 25, 42, 40, f"Радиус стройки у каждого штаба: {DISTRICT_RADII[2]} кл.", wood=56),
     charter=Price("Новые штабы", 55, 14, 45, "Разрешает основать ещё один штаб вне зоны первой базы.", wood=28),
     coordination=Price("Связь с дроном", 60, 30, 55, "С 8:00 открывает артиллерию. Нужны бурение и золото.", gold=14),
     platform=Price("Артиллерия", 85, 25, 45, "Поздняя поддержка только на подсвеченных дроном клетках.",
@@ -219,11 +229,40 @@ MODERN_PRODUCTS = {
     "reach2": replace(PRODUCTS["reach2"], gold=21),
 }
 
+# Keep pre-industry wallets and cancellation refunds on their original tariff.
+# Replace only the named costs; population, gold, duration and unit stats are shared.
+INDUSTRY_PRODUCTS = {
+    **MODERN_PRODUCTS,
+    "hq": replace(MODERN_PRODUCTS["hq"], ore=120, crystal=42, wood=119,
+                  description=f"Новый штаб вне зоны стройки: {ANNEX_HP} прочности, сила {ANNEX_FORCE} до укрепления."),
+    "charter": replace(PRODUCTS["charter"], ore=35, crystal=28, wood=35),
+    "guard": replace(MODERN_PRODUCTS["guard"], ore=30, wood=7),
+    "runner": replace(MODERN_PRODUCTS["runner"], ore=24, wood=6),
+    "scout": replace(MODERN_PRODUCTS["scout"], ore=16, wood=4),
+    "medic": replace(MODERN_PRODUCTS["medic"], ore=24, crystal=28, wood=7),
+    "heavy": replace(MODERN_PRODUCTS["heavy"], ore=48, crystal=42, wood=14),
+    "lab": replace(MODERN_PRODUCTS["lab"], ore=40, crystal=35, wood=35),
+    "academy": replace(MODERN_PRODUCTS["academy"], ore=35, crystal=28, wood=42),
+    "well": replace(MODERN_PRODUCTS["well"], ore=45, crystal=28, wood=42),
+    "station": replace(MODERN_PRODUCTS["station"], ore=25, crystal=20, wood=21),
+    "airfield": replace(MODERN_PRODUCTS["airfield"], ore=40, crystal=32, wood=42),
+    "silo": replace(MODERN_PRODUCTS["silo"], ore=60, crystal=45, wood=49),
+    "platform": replace(MODERN_PRODUCTS["platform"], ore=55, crystal=36, wood=42),
+    "tools": replace(MODERN_PRODUCTS["tools"], ore=28, crystal=28, wood=14),
+    "armor": replace(MODERN_PRODUCTS["armor"], ore=45, crystal=56),
+    "power": replace(MODERN_PRODUCTS["power"], ore=48, crystal=63),
+    "drilling": replace(MODERN_PRODUCTS["drilling"], ore=25, crystal=28),
+    "coordination": replace(MODERN_PRODUCTS["coordination"], ore=38, crystal=49),
+}
+
 NAMES = {"reactor": "Реактор", "cedar": "Кедр", "granite": "Гранит", "amber": "Янтарь",
+         "echo": "Эхо", "swift": "Стриж",
          "spark": "Искра", "bastion": "Бастион", "kite": "Коршун", "forge": "Кузнец", "human": "Игрок"}
 DOCTRINES = {
+    "echo": "Предпочитаю поддержку на спорных клетках, но сначала проверю запасы и сохраню рабочих",
+    "swift": "Сравниваю сухопутный путь с высадкой; на коротких маршрутах оставляю отряд на земле",
     "reactor": "Коплю золото и нефть для поздней ветки. При угрозе штабу отложу исследования ради защиты",
-    "cedar": "Беру древесину, строю склады и казармы. Наука подождёт, пока растёт армия",
+    "cedar": "Охотнее расширяю базу и запас мест; если пост спорный, не оставлю центр без разведки",
     "granite": "Иду к кристаллам и посту за стрелками. Потеряю пост — перейду на стражей",
     "amber": "Развиваю золотодобычу и нанимаю титанов. Если жила недоступна, соберу дешёвый отряд",
     "spark": "Ранний натиск оставляет мало защиты. При угрозе вернусь к штабу",
@@ -237,6 +276,7 @@ ORDERS = {
     "advance": "Движение с атакой",
     "hold": "Удержание",
     "gather": "Добыча",
+    "mine": "В шахте",
     "repair": "Ремонт",
     "build": "Строительство",
     "patrol": "Патруль",
@@ -246,10 +286,11 @@ ORDERS = {
 
 
 @lru_cache(maxsize=32)
-def campaign_products(uses):
-    base = MODERN_PRODUCTS["sun"]
+def campaign_products(uses, industry=False):
+    catalog = INDUSTRY_PRODUCTS if industry else MODERN_PRODUCTS
+    base = catalog["sun"]
     extra = {key: getattr(base, key) + step * uses for key, step in SUN_STEP.items()}
-    return {**MODERN_PRODUCTS, "sun": replace(base, pop=SUN_SLOTS, **extra)}
+    return {**catalog, "sun": replace(base, pop=SUN_SLOTS, **extra)}
 
 
 def rules():
@@ -257,6 +298,8 @@ def rules():
         products={name: vars(item) for name, item in PRODUCTS.items()},
         campaign=dict(requires=CAMPAIGN_NEEDS, support=SUPPORT, upkeep=UPKEEP,
                       period=UPKEEP_PERIOD, unpaid=UNPAID_PERCENT, income=[HQ_ORE, HQ_WOOD, HQ_PERIOD]),
+        industryProducts={name: vars(item) for name, item in INDUSTRY_PRODUCTS.items()},
+        mine=dict(period=MINE_PERIOD, yieldPerWorker=MINE_YIELD),
         modernProducts={name: vars(item) for name, item in MODERN_PRODUCTS.items()},
         supply=SUPPLY,
         modernSupply=dict(MODERN_SUPPLY, hq=BASE_SLOTS),

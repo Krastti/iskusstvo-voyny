@@ -19,8 +19,8 @@ const obscure = (s,p,fog) => {s.fog = s.fog.slice(0,p)+fog+s.fog.slice(p+1);};
 
 test("Every commander has a distinct motif, accent and doctrine", () => {
   const values = Object.values(generals);
-  assert.equal(values.length,8);
-  for(const key of ["mark","color","motto"]) assert.equal(new Set(values.map(g=>g[key])).size,8);
+  assert.equal(values.length,10);
+  for(const key of ["mark","color","motto"]) assert.equal(new Set(values.map(g=>g[key])).size,10);
   const picks = Object.keys(generals).reverse();
   assert.deepEqual(picks.map((_,i)=>profileFor({profiles:picks},i)),picks);
   assert.equal(profileFor({opponent:"forge"},0),"bastion");

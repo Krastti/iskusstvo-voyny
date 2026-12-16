@@ -107,6 +107,9 @@ def test_recovery_with_no_money_workers_or_spare_slots(tmp_path):
 
 def test_charter_and_service_area_of_actual_hqs(tmp_path):
     g = board()
+    # local-7 slots retain their map-sized district (new ones: test_industry).
+    for team in g.teams:
+        team.industry = False
     t = g.teams[0]
     funded(t)
     home = g.board.homes[0]
@@ -123,6 +126,7 @@ def test_charter_and_service_area_of_actual_hqs(tmp_path):
     assert order(g,worker,"build","depot",inside)[0]
     depot = next(b for b in g.own(0) if b.kind == "depot")
     depot.remaining = 0
+    worker.finish()  # Finish the manual fixture too; do not walk back from the new plot.
     worker.pos = near(g,outside,2)
     g.observe()
     before = wallet(t)
@@ -158,6 +162,8 @@ def test_charter_and_service_area_of_actual_hqs(tmp_path):
 
 def test_port_needs_a_shore_and_a_service_area():
     g = board("pairs")
+    for team in g.teams:
+        team.industry = False  # local-7 coast and service area
     t = g.teams[0]
     funded(t)
     worker = next(u for u in g.own(0) if u.kind == "worker")
@@ -207,6 +213,10 @@ def test_slot_receipt_queue_cancel_activation_and_replacement(tmp_path):
     assert order(g,first,"prepare","sun")[0]
     for _ in range(t.prices["sun"].seconds*g.hz): g.step()
     base = t.prices["sun"]
+    assert not order(g,first,"activate",pos=first.pos)[0]
+    assert first.charge == "sun" and not t.sun_uses and t.sun_reserved(g.own(0))
+    t.drone = dict(pos=first.pos, origin=first.pos, start=g.tick, end=g.tick+g.hz)
+    g.observe()
     assert order(g,first,"activate",pos=first.pos)[0]
     assert t.sun_uses == 1 and t.capacity(g.own(0)) == (5,14)
     g.remove(first)
@@ -321,19 +331,21 @@ def test_projection_has_no_enemy_starts_unseen_events_or_live_hidden_bases(tmp_p
 
 
 @pytest.mark.parametrize(("layout","seconds"),[("duel",1800),("teams",1800),("ffa",1800),("pairs",3600),("eight",3600)])
-def test_clock_halts_resumes_and_scores_on_exact_step(layout,seconds,tmp_path):
+def test_clock_halts_resumes_and_passes_old_deadline(layout,seconds,tmp_path):
     g = board(layout,hz=20)
-    assert g.limit==seconds*g.hz
-    g.speed=4
-    g.tick=g.limit-1
+    assert g.limit == 0 and g.speed == 4
+    g.speed=8
+    g.tick=seconds*g.hz-1
     g.paused=True
     g.step()
-    assert g.tick==g.limit-1 and not g.result
+    assert g.tick==seconds*g.hz-1 and not g.result
     g=resume(g,tmp_path)
-    assert g.paused and g.speed==4 and g.tick==g.limit-1
+    assert g.paused and g.speed==8 and g.tick==seconds*g.hz-1
     g.paused=False
     g.step()
-    assert g.tick==seconds*g.hz and "Истекло время" in g.result["reason"]
+    assert g.tick==seconds*g.hz and not g.result
+    g.step()
+    assert g.tick==seconds*g.hz+1 and not g.result
 
 
 def test_local_6_does_not_change_map_budget_or_rules_on_reload():
@@ -347,7 +359,7 @@ def test_local_6_does_not_change_map_budget_or_rules_on_reload():
     loaded = Game.restore(json.dumps(raw))
     assert loaded.board.snapshot()==g.board.snapshot()
     assert not loaded.teams[0].campaign and loaded.teams[0].prices["sun"].pop==0
-    assert loaded.limit==g.hz*1800
+    assert loaded.limit == 0
     assert Game.restore(loaded.dump()).limit==loaded.limit
     assert not order(loaded,place(loaded,"yard"),"research","charter")[0]
 

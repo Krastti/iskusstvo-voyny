@@ -19,7 +19,7 @@ from app.terrain import MAPS
 def trial(options):
     terrain, opponent, seed = options
     game = Game(dict(mode="watch", map=terrain, opponent=opponent, seed=seed))
-    while not game.result:
+    while not game.result and game.tick < 3601 * game.hz:
         game.step()
         if game.tick % game.hz == 0:
             active = [o.pos for o in game.objects.values() if o.hp > 0]
@@ -36,9 +36,9 @@ def trial(options):
             "",
         )
 
-    winner = game.result["winner"]
-    name = "draw" if winner == -1 else game.teams[winner].profile
-    end = "limit" if game.tick == game.limit else "hq"
+    winner = game.result and game.result["winner"]
+    name = "" if winner is None else "draw" if winner == -1 else game.teams[winner].profile
+    end = "hq" if game.result else "playing"
     return (
         terrain,
         seed,
@@ -120,7 +120,7 @@ def final_position(opponent, seed):
     profile = "spark" if opponent == "bastion" else "bastion"
     memory = {}
     snapshots = []
-    while not game.result:
+    while not game.result and game.tick < 3601 * game.hz:
         requests = []
         if game.tick % game.hz == 0:
             if game.tick % (game.hz * 3) == 0:
@@ -131,7 +131,7 @@ def final_position(opponent, seed):
         game.step(requests)
     print("legal match:", opponent, seed, game.tick / game.hz, game.result, flush=True)
     assert game.dump() == game.replay().dump(), "input replay diverged"
-    return Game.restore(snapshots[0]), game.result["winner"]
+    return Game.restore(snapshots[0]), game.result["winner"] if game.result else None
 
 
 def fixtures(path, include_results):
@@ -149,7 +149,7 @@ def fixtures(path, include_results):
             cases = set()
             for opponent, seed in (("bastion", 17), ("spark", 17), ("bastion", 91), ("spark", 91)):
                 g, winner = final_position(opponent, seed)
-                if winner not in cases and winner >= 0:
+                if winner is not None and winner not in cases and winner >= 0:
                     db.save(g, str(winner), name=f"Финиш {winner}")
                     cases.add(winner)
                 if cases == {0, 1}:

@@ -1,5 +1,6 @@
 // UI receives the same redacted world as the controller; never infer hidden occupants.
 import type { State, Point, Rules, Entity, Team, Unit } from "./types";
+import { requiresMark } from "./board";
 import { teamMode } from "./match-ui";
 import { icon } from "./icons";
 
@@ -8,6 +9,7 @@ const eta = (s: State, end: number) => Math.max(0, Math.ceil((end - s.tick) / s.
 const disabled = (why: string) => why ? `disabled title="${why}"` : "";
 export const modern = (s?: State | null) => !!s && s.generator >= 5;
 export const products = (s: State | null, rules: Rules) =>
+  (s?.teams[0]?.industry ? rules?.industryProducts : null) ??
   (modern(s) ? rules?.modernProducts : null) ?? rules?.products;
 export const research = (resource: string): "gemcraft" | "goldcraft" | null => resource === "crystal" ? "gemcraft" : resource === "gold" ? "goldcraft" : null;
 export const shipping = (rules: Rules) => rules.shipping ?? { seats: 8, pickup: 7 };
@@ -134,9 +136,22 @@ export function landing(s: State, [x, y]: Point, count: number, ship = false) {
 
 export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: Set<number>) {
   if (e.offline) return `<p>Временно отключено · ${eta(s,e.offline)} с</p>`;
+  if (t.industry && e.kind === "mine") {
+    const worker = s.entities.find(u => u.side === e.side && u.mineId === e.id);
+    const rate = `+${rules.mine.yieldPerWorker} железа / ${rules.mine.period} с`;
+    if (worker) {
+      const here = Math.abs(e.pos[0] - worker.pos[0]) + Math.abs(e.pos[1] - worker.pos[1]) === 1;
+      const wait = Math.ceil(rules.mine.period - (worker.mineTicks ?? 0) / s.hz);
+      return `<small class="rule-note">${icon("ore")} ${rate} · Рабочий №${worker.id} · ${here ? "До выдачи: " + wait + " с" : "В пути"}</small>
+        <button data-release-miner="${worker.id}">${icon("stop")} Снять рабочего</button>`;
+    }
+    const why = e.hp < e.maxHp ? "Сначала отремонтируйте шахту" : !t.idle.length ? "Нет свободных рабочих" : "";
+    return `<button data-assign-miner="${e.id}" ${disabled(why)}><b>${icon("worker")} Назначить рабочего</b>
+      <small>${rate} · Одно рабочее место</small>${hint(why)}</button>`;
+  }
   if (t.campaign && e.kind === "hq") {
     const [ore, wood, seconds] = rules.campaign.income;
-    return `<small class="rule-note">Зона стройки: ${t.buildRadius} кл. · Доход стороны за ${seconds} с: ${icon("ore")} +${ore} ${icon("wood")} +${wood}. Не суммируется.</small>`;
+    return `<small class="rule-note">${e.annex ? "Доп. штаб · " : ""}Зона стройки: ${t.buildRadius} кл. · Доход стороны за ${seconds} с: ${icon("ore")} +${ore} ${icon("wood")} +${wood}. Не суммируется.</small>`;
   }
   if (t.campaign && e.kind === "platform") {
     const spec = rules.campaign.support;
@@ -148,9 +163,11 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
   }
   if (e.charge) {
     const spec = rules.areas[e.charge];
-    const why = s.tick < s.truceUntil ? "Перемирие до 2:00" : "";
+    const marked = requiresMark(t, e);
+    const why = s.tick < s.truceUntil ? "Перемирие до 2:00"
+      : marked && !t.marks.length ? "Нужна активная подсветка дружественного дрона" : "";
     return `<button data-ability="activate" ${disabled(why)}><b>${icon(e.charge)} ${rules.products[e.charge].label} · Указать область</b>
-      <small>Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>` +
+      <small>${marked ? "Только в подсветке дрона · " : ""}Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>` +
       (t.campaign && e.charge === "sun" ? `<button data-cancel="">Отменить заряд · +${t.sunPrice.pop} места<small>Без возврата ресурсов</small></button>` : "");
   }
   if (e.kind === "silo" && t.campaign) return `<small class="rule-note">Дальность: ${t.radius} кл. · Применений: ${t.sunUses}. Один ядерный заряд на сторону.</small>`;

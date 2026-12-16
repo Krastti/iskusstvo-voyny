@@ -31,7 +31,7 @@ class CampaignPolicy:
                 return p
         return min((p for p in range(0, self.geo.count, 23)
                     if self.view["fog"][p] == "0" and p not in self.blocks),
-                   key=lambda p: self.geo.dist(p, aim), default=self.view["post"]["pos"])
+                   key=lambda p: self.geo.dist(p, aim), default=self.view["post"]["pos"] if self.view["post"] else self.home)
 
     def restore_workers(self):
         """Worker income must not be spent on a more urgent-looking upgrade."""
@@ -54,7 +54,7 @@ class CampaignPolicy:
         pending = sum(rules.UPKEEP.get(task["product"], 0) for b in self.structures for task in b["queue"])
         self.funds[3] = max(0, self.funds[3] - 2 * (self.team["upkeep"] + pending))
         # Reserve a slot group for an upcoming order, not an already paid one.
-        if (self.profile == "reactor" and not self.team["sunReserved"]
+        if (not self.adaptive and self.profile == "reactor" and not self.team["sunReserved"]
                 and ("nova" in self.upgrades or not self.mem.get("lateUsed"))):
             self.held_slots = rules.SUN_SLOTS
             self.places -= self.held_slots

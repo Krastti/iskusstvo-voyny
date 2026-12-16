@@ -6,11 +6,12 @@ import json
 from pydantic import ValidationError
 
 from .balance import (
-    START_WOOD, LEVELS, ISLAND_LIMIT,
-    DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS,
+    START_WOOD, LEVELS,
+    ANNEX_HP, DOCTRINES, FORTRESS_HP, NAMES, PRODUCTS,
     REGROW_SECONDS, TRUCE_SECONDS, VERSION,
 )
 from .brain import Commander
+from .adaptive_brain import refusal
 from .campaign import ledgers, remember_hqs, resolve_support
 from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
@@ -22,6 +23,7 @@ from .orders import Refused, execute
 from .frontier import frontier
 from .grid import bit, grid
 from .terrain import HOME, Terrain, cell, generate
+from .world_events import advance_weather, next_warning, original_board
 
 
 class Game:
@@ -33,16 +35,19 @@ class Game:
         self.regrow_seconds = REGROW_SECONDS
         self.saplings = {}
         self.paused = False
-        self.speed = 1
+        self.speed = 4
         self.result = None
-        self.limit = (900 if self.options.scenario else LIMIT) * self.hz
+        # Only the six bounded classroom exercises have a time budget.
+        self.limit = 900 * self.hz if self.options.scenario else 0
         self.board = board or (
             frontier(self.options.seed, self.options.layout)
             if self.options.map == "frontier"
             else generate(self.options.map, self.options.scenario == 4)
         )
-        if self.board.size == 256 and not self.options.scenario:
-            self.limit = ISLAND_LIMIT * self.hz
+        self.terrain_revision = 0
+        self.world_event = None
+        self.season = 0
+        self.next_weather = next_warning(self)
         self.flashes = []
         self.support = []
         self.geo = grid(self.board.size)
@@ -78,6 +83,7 @@ class Game:
             for team in self.teams:
                 team.modern, team.crystal, team.wood = True, 0, START_WOOD
                 team.campaign = True
+                team.industry = True
         if self.options.mode == "play":
             self.teams[0].profile = "human"
         self.start_position()
@@ -124,9 +130,14 @@ class Game:
         identifier = self.next_ids[side]
         self.next_ids[side] += len(self.next_ids)
         hp = stock if stock is not None else PRODUCTS[kind].hp
+        # The first entity of each side is its original HQ. Losing it never
+        # promotes a surviving annex or changes the price/stats of later sites.
+        annex = kind == "hq" and self.teams[side].industry and identifier != side + 1
+        if annex:
+            hp = ANNEX_HP
         if kind == "hq" and "fortify" in self.teams[side].upgrades:
             hp += FORTRESS_HP
-        obj = Entity(identifier, kind, side, pos, hp, hp)
+        obj = Entity(identifier, kind, side, pos, hp, hp, annex=annex)
         if building:
             obj.remaining = PRODUCTS[kind].seconds * self.hz
             obj.hp -= obj.max_hp * 4 // 5
@@ -236,33 +247,66 @@ class Game:
         self.log.append(dict(tick=self.tick, side=side, id=identifier, data=data, ok=ok, message=message))
         return ok, message
 
+    def planning_due(self, side, team):
+        period = LEVELS[self.options.difficulty][0]
+        if not team.industry:
+            return not self.tick % self.hz and (
+                not team.modern or team.profile in ("kite", "forge") or not (self.tick // self.hz) % period)
+        # Spread full, redacted 256² snapshots across simulation ticks, not
+        # animation frames. The weather system immediately clears affected
+        # paths. Stagger the more expensive strategic refresh, one side per
+        # tick, instead of launching eight searches on the same frame.
+        mem = team.memory
+        if not self.tick or mem.get("rethink"):
+            return True
+        if mem.get("terrainRevision", 0) != self.terrain_revision:
+            return self.tick % len(self.teams) == side
+        offset = side * self.hz // len(self.teams)
+        if (self.tick - offset) % self.hz:
+            return False
+        if not (self.tick - offset) % (period * self.hz):
+            return True
+        if any(team.nodes.get(uid) == 0 for uid in mem.get("gathering", ())):
+            return True
+        if not mem.get("threatened"):
+            # Only observations available to this side may trigger a decision.
+            homes = [b.pos for b in self.own(side) if b.kind == "hq" and not b.remaining]
+            return any(u.fighter and u.kind != "medic" and self.alliances[side] != self.alliances[u.side]
+                       and self.eyes[side] & bit(u.pos) and any(self.geo.dist(u.pos, p) <= 14 for p in homes)
+                       for u in self.actors.values())
+        return False
+
     def plans(self):
         choices = {}
-        if self.tick % self.hz == 0:
-            for s, team in enumerate(self.teams):
-                if team.profile != "human" and s not in self.eliminated:
-                    # Only these two profiles react to changing crossings between
-                    # strategic turns. Avoid packing a 65,536-cell fog plane for a no-op.
-                    if (team.modern and team.profile not in ("kite", "forge")
-                            and (self.tick // self.hz) % LEVELS[self.options.difficulty][0]):
-                        continue
-                    agent = Commander(
-                        public_world(self, s, planning=True), s, team.profile, team.memory, self.rng
-                    )
-                    choices[s] = agent.strategy()
+        for s, team in enumerate(self.teams):
+            if team.profile != "human" and s not in self.eliminated and self.planning_due(s, team):
+                memory = team.memory
+                if team.industry and any(team.nodes.get(uid) == 0 for uid in memory.get("gathering", ())):
+                    memory = dict(memory, rethink="источник истощён, перераспределяю рабочих")
+                agent = Commander(public_world(self, s, planning=True), s, team.profile, memory, self.rng)
+                choices[s] = agent.strategy()
         return choices
 
-    def step(self, commands=()):
+    def step(self, commands=(), *, by_side=None):
         """Gather human and all AI intentions before mutating this tick's world."""
         if self.paused or self.result:
-            return [(False, "Игра на паузе или завершена") for _ in commands]
+            refused = (False, "Игра на паузе или завершена")
+            if by_side is not None:
+                return {side: [refused] * len(queue) for side, queue in by_side.items()}
+            return [refused for _ in commands]
         choices = self.plans()
         answers = []
+        # LAN passes an authenticated queue per seat; local callers still use
+        # the original flat list for seat 0. No command contains a trusted seat.
+        replies = {}
         for offset in range(len(self.teams)):
             s = (self.tick + offset) % len(self.teams)
             team = self.teams[s]
             if team.profile == "human":
-                answers = [self.issue(s, uid, data) for uid, data in commands]
+                if by_side is not None:
+                    replies[s] = [self.issue(s, uid, data) for uid, data in by_side.get(s, ())]
+                elif s == 0:
+                    answers = [self.issue(s, uid, data) for uid, data in commands]
             elif s in choices:
                 orders, memory, goal, reason, label = choices[s]
                 previous_status = team.memory.get("status")
@@ -270,8 +314,10 @@ class Game:
                 if memory.get("status") and memory["status"] != previous_status:
                     self.notice(s, f'{NAMES[team.profile]} · Utility AI · {memory["status"]}')
                 statuses = [self.issue(s, f"ai:{self.tick}:{i}", data) for i, data in enumerate(orders)]
-                for order, (ok, _) in zip(orders, statuses):
+                for order, (ok, message) in zip(orders, statuses):
                     if not ok:
+                        if team.industry:
+                            refusal(memory, order, message, self.tick, self.hz)
                         continue
                     key = order["action"] + ":" + order.get("product", "")
                     if why := memory.get("intent", {}).get(key):
@@ -308,11 +354,13 @@ class Game:
         resolve_contacts(self, effects)
         control(self)
         self.tick += 1
+        if self.next_weather is not None and self.tick >= self.next_weather:
+            advance_weather(self)
         if self.tick == self.truce_until:
             self.notice(-1, "Перемирие закончилось. Атака доступна")
         self.observe()
         self.finish_if_needed()
-        return answers
+        return replies if by_side is not None else answers
 
     def finish_if_needed(self):
         bases = {u.side for u in self.actors.values() if u.kind == "hq" and not u.remaining}
@@ -337,22 +385,18 @@ class Game:
             reason = (
                 "Последние штабы потеряны одновременно" if not alive else "Уничтожены все штабы соперника"
             )
-        elif self.tick >= self.limit:
-            if self.options.scenario:
-                winner, reason = -1, "Лимит контрольной позиции: 15 минут"
-            else:
-                totals = dict.fromkeys(sorted(alive), 0)
-                for s, team in enumerate(self.teams):
-                    if self.alliances[s] in alive:
-                        totals[self.alliances[s]] += team.score(self.own(s))
-                leaders = [a for a in totals if totals[a] == max(totals.values())]
-                winner = leaders[0] if len(leaders) == 1 else -1
-                scores = " : ".join(str(score) for score in totals.values())
-                reason = "Истекло время. Очки: " + scores
+        elif self.options.scenario and self.tick >= self.limit:
+            winner, reason = -1, "Лимит контрольной позиции: 15 минут"
         else:
             return
         self.result = dict(winner=winner, reason=reason)
         self.notice(-1, reason)
+
+    def end_by_host(self):
+        if self.result:
+            raise Refused("Матч окончен")
+        self.result = dict(winner=-1, reason="Матч завершён организатором")
+        self.notice(-1, self.result["reason"])
 
     def surrender(self):
         if self.options.mode != "play" or self.result or 0 in self.eliminated:
@@ -384,10 +428,11 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", "local-6", VERSION):
+        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", "local-6", "local-7", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None
+        fields["options"].setdefault("events_enabled", False)
         game = cls(fields.pop("options"), board=board)
         game.objects.clear()
         game.actors.clear()
@@ -409,17 +454,20 @@ class Game:
                 team["explored"] = int(team["explored"], 16)
         game.teams = [Team(**data) for data in teams]
         vars(game).update(fields)
+        if not game.options.scenario and not game.result:
+            game.limit = 0  # Old active slots keep their elapsed time, not their old deadline.
         game.handled = {(entry["side"], entry["id"]) for entry in game.log}
         game.observe()
         return game
 
     def replay(self):
         """Reissue player requests at their original ticks. AI is recomputed, not trusted."""
-        copy = Game(self.options.model_dump(), board=self.board)
+        copy = Game(self.options.model_dump(), board=original_board(self))
         copy.truce_until = self.truce_until
         copy.limit = self.limit
         for src, dst in zip(self.teams, copy.teams):
             dst.campaign = src.campaign
+            dst.industry = src.industry
             if not src.campaign:
                 dst.known_hqs.clear()
         copy.regrow_seconds = self.regrow_seconds
@@ -431,6 +479,13 @@ class Game:
         while copy.tick < self.tick and not copy.result:
             copy.step(timeline[copy.tick])
         if self.result and not copy.result:
-            copy.surrender()
+            if self.result["reason"] == "Игрок сдался":
+                copy.surrender()
+            elif self.result["reason"] == "Матч завершён организатором":
+                copy.end_by_host()
+            elif self.result["reason"].startswith("Истекло время. Очки:"):
+                # Preserve a completed historical match, including its legacy points.
+                copy.result = self.result.copy()
+                copy.notice(-1, copy.result["reason"])
         copy.paused, copy.speed = self.paused, self.speed
         return copy
