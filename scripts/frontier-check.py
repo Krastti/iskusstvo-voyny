@@ -27,7 +27,7 @@ def run(settings):
             # A felled tree has no footprint; a worker or building may be on its cell.
             on_map = [o for o in game.objects.values() if o.kind != "wood" or o.hp]
             assert len({o.pos for o in on_map}) == len(on_map)
-            if game.tick % (3 * game.hz) == 0:
+            if game.tick % (20 * game.hz) == 0:
                 snapshots = (snapshots + [game.dump()])[-2:]
             if mode == "play" and 0 not in game.eliminated:
                 # The human slot is driven through the public player view, never via state edits.
@@ -69,6 +69,12 @@ def run(settings):
         "/".join(str(t.stats["wood"]) for t in game.teams),
         "/".join(str(t.stats["gold"]) for t in game.teams),
         sum(e["data"]["action"] == "trade" and e["ok"] for e in game.log),
+        "/".join(str(t.stats["oil"]) for t in game.teams),
+        *(sum(e["data"]["action"] == action and e["ok"] for e in game.log)
+          for action in ("exchange", "drone", "transport", "prepare", "activate")),
+        *(sum(e["data"]["action"] == "prepare" and e["data"]["product"] == k and e["ok"]
+              for e in game.log) for k in ("basic", "pulse", "sun")),
+        len({e["tick"] for e in game.events if "Ядерный заряд: действие завершено" in e["text"]}),
     ]
     return row, snapshots[0]
 
@@ -100,6 +106,16 @@ def main():
             "wood",
             "gold",
             "trades",
+            "oil",
+            "exchange",
+            "drone",
+            "transport",
+            "prepare",
+            "activate",
+            "basic",
+            "pulse",
+            "sun",
+            "sun_effect_ticks",
         ]
     )
     db = Store(str(args.db)) if args.db else None

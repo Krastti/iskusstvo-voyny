@@ -703,3 +703,29 @@ kbd {
   .team-stat { flex-wrap: wrap; }
   #observer:not(:empty) { grid-template-columns: 1fr; }
 }
+
+/* Frontier controls stay out of the centre of the playing surface. */
+.oil { color: #80e2f5; }
+.economy-wide .team-stat { grid-template-columns: repeat(5, auto); }
+.economy-wide .team-stat > span:last-child { grid-column-end: 6; }
+#post:not(:empty) { margin-top: 5px; }
+#post button { pointer-events: auto; font-size: 12px; padding: 3px 6px; }
+#post > button { color: #ffdd9b; }
+#post > span { display: block; margin-top: 4px; }
+#post progress { width: 100%; }
+#post .contest, #post .reason { color: #ffb59b; }
+.deals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 6px; }
+.deals > span { grid-column: 1 / -1; color: var(--muted); }
+.deals small { display: block; font-size: 11px; }
+#alerts { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: grid; gap: 3px; justify-items: center; }
+#alerts button { font-size: 12px; padding: 4px 8px; }
+#alerts .alarm { color: white; background: #972e24; border-color: #ffb196; }
+#orders:has(> .projects) button { padding: 3px 5px; line-height: 1.18; }
+#orders .projects { color: var(--teal); border-color: #518a87; }
+#orders:has(> .projects) { grid-template-columns: repeat(5,minmax(0,1fr)); }
+#orders .passengers { max-height: 120px; overflow-y: auto; grid-column: span 1; }
+#orders .passengers button { font-size: 12px; min-height: 28px; padding: 3px 6px; margin: 3px 3px 0 0; }
+#orders .passengers button[aria-pressed=true] { border-color: var(--teal); background: #204740; }
+@media (max-width: 1100px) {
+  #orders:has(> .projects) { grid-template-columns: repeat(3,minmax(0,1fr)); }
+}

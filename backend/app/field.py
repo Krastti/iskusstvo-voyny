@@ -47,7 +47,7 @@ def contacts(game):
         rivals = [u for s in enemies for u in roster[s]]
         for actor in group:
             rules = PRODUCTS[actor.kind]
-            if not rules.force or actor.remaining:
+            if not rules.force or actor.remaining or actor.offline > game.tick:
                 continue
             action = actor.order.get("action")
             if action == "move":

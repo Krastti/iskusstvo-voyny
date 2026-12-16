@@ -1,13 +1,14 @@
-"""Frontier v2: a watershed, independently seeded starts and connected resource seams."""
+"""Frontier v3: a watershed, independently seeded starts and connected resource seams."""
 
 from functools import lru_cache
 from random import Random
 
 from .balance import DEPOSITS, TREE_YIELDS
+from .biomes import delivery_times, populate
 from .grid import grid
 from .terrain import Terrain
 
-GENERATOR = 2
+GENERATOR = 3
 
 
 def flood(geo, home, blocked):
@@ -67,6 +68,18 @@ def validate(board: Terrain):
         return False
     if any(not any(q in reached for q in geo.adj[p]) for p in resources):
         return False
+    if board.version >= 3:
+        if board.post not in reached or len(board.biomes) != geo.count:
+            return False
+        if not {"f", "s"} <= {board.biomes[h] for h in board.homes}:
+            return False
+        if min(geo.dist(board.post, h) for h in board.homes) < 18:
+            return False
+        if not any(k == "oil" for k in resources.values()):
+            return False
+        times = [delivery_times(geo, h, blocked, resources) for h in board.homes]
+        if any(max(t[k] for t in times) - min(t[k] for t in times) > 3.61 for k in DEPOSITS):
+            return False
     costs = [opening(geo, home, blocked, resources) for home in board.homes]
     for kind in (*DEPOSITS, "exit"):
         distances = [entry.get(kind, 999) for entry in costs]
@@ -129,11 +142,11 @@ def watershed(geo, homes, rng):
     return river, lakes, bridges, centers, banks
 
 
-def candidate(seed, attempt, layout):
+def candidate(seed, attempt, layout, version=GENERATOR):
     n = 128 if layout == "duel" else 256
     geo = grid(n)
     salt = {"duel": 0, "ffa": 1, "teams": 2}[layout]
-    rng = Random((seed << 16) | (GENERATOR << 8) | (salt << 6) | attempt)
+    rng = Random((seed << 16) | (version << 8) | (salt << 6) | attempt)
     # Choose one start independently in each region. No copied quadrant or reflected features.
     homes = tuple(
         geo.cell(
@@ -214,13 +227,24 @@ def candidate(seed, attempt, layout):
             dx, dy = rng.choice(directions)
             if vein(kind, rng.randrange(geo.count), dx, dy, rng.choice((-1, 1)), length):
                 break
+    biomes, post = "", None
+    if version >= 3:
+        biomes, post = populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings)
     blocked = walls | set(homes) | {p for _, p, _ in nodes}
     reached = flood(geo, homes[0], blocked)
     walls.update(p for p in range(geo.count) if p not in blocked and p not in reached)
+    if version >= 3:
+        # Keep the new canopy edible even beside a previously disconnected pocket.
+        # Removing an inaccessible tree cannot leave an isolated walkable cell:
+        # turn it into non-harvestable terrain instead and preserve connectivity.
+        for kind, p, _ in nodes:
+            if kind == "wood" and not any(q in reached for q in geo.adj[p]):
+                walls.add(p)
+        nodes = [node for node in nodes if node[1] not in walls]
     return Terrain(
         frozenset(walls), tuple(nodes), tuple(p // n for p in centers[:2]), homes, n,
-        GENERATOR, attempt, tuple(sorted(river)), tuple(sorted(lakes)), tuple(sorted(bridges)),
-        tuple(centers),
+        version, attempt, tuple(sorted(river)), tuple(sorted(lakes)), tuple(sorted(bridges)),
+        tuple(centers), biomes, post,
     )
 
 

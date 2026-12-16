@@ -25,7 +25,7 @@ const createGain = AudioContext.prototype.createGain;
 const gains = [];
 AudioContext.prototype.createGain = function(...args) {
   const node = createGain.apply(this, args);
-  if(gains.length < 5) gains.push(node.gain);
+  if(gains.length < 6) gains.push(node.gain);
   return node;
 };
 window.layers = () => gains.map(gain=>gain.value);
@@ -334,6 +334,7 @@ def observer_finals(page):
     for layout in ("duel", "ffa", "teams"):
         load(page, f"Финиш {layout} 42")
         assert page.evaluate("meter.layout") == layout
+        page.locator("#speed").select_option("4")
         page.locator('[data-ui="pause"]').click()
         page.wait_for_function("!!meter.result", timeout=18000)
         page.get_by_role("heading", name=re.compile("Победа|Ничья")).wait_for()

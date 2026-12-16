@@ -7,7 +7,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .balance import (
-    DEPOSITS,
+    AREAS,
+    RESOURCES,
     INITIAL,
     MAX_POP,
     NAMES,
@@ -17,6 +18,7 @@ from .balance import (
     UNITS,
 )
 from .grid import bit
+from .market import plaza
 
 
 class Strict(BaseModel):
@@ -70,6 +72,12 @@ class Command(Strict):
         "cancel",
         "rally",
         "trade",
+        "exchange",
+        "drone",
+        "transport",
+        "recall",
+        "prepare",
+        "activate",
     ]
     ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=MAX_POP)
     at: list[Annotated[int, Field(ge=0, lt=256)]] | None = Field(default=None, min_length=2, max_length=2)
@@ -82,7 +90,7 @@ class Command(Strict):
     def check_shape(self):
         if len(set(self.ids)) != len(self.ids):
             raise ValueError("Повтор объекта")
-        if self.action in ("move", "advance", "patrol", "rally", "build") and self.at is None:
+        if self.action in ("move", "advance", "patrol", "rally", "build", "drone", "transport", "activate") and self.at is None:
             raise ValueError("Нужна точка")
         if self.action in ("build", "train", "research") and self.product not in PRODUCTS:
             raise ValueError("Нужен тип")
@@ -113,6 +121,8 @@ class Entity:
     ready: int = 0
     last_hit: int = -100
     hit_pos: int | None = None
+    offline: int = 0
+    charge: str | None = None
 
     @property
     def unit(self):
@@ -151,7 +161,11 @@ class Entity:
             queue=[],
             order="",
         )
+        if self.offline > tick:
+            data["offline"] = self.offline
         if private and self.side >= 0:
+            if self.charge:
+                data["charge"] = self.charge
             action = self.order.get("action")
             data["order"] = (
                 "Доставка" if self.cargo and action == "gather" else ORDERS.get(action, "Свободен")
@@ -182,11 +196,15 @@ class Team:
     crystal: int = INITIAL[1]
     wood: int = 0
     gold: int = 0
+    oil: int = 0
     upgrades: list[str] = field(default_factory=list)
+    drone: dict | None = None
+    flight: dict | None = None
+    air_ready: dict = field(default_factory=lambda: dict(drone=0, transport=0))
     explored: int = 0
     nodes: dict[str, int] = field(default_factory=dict)
     deliveries: list[list[int]] = field(default_factory=list)
-    stats: dict = field(default_factory=lambda: dict(ore=0, crystal=0, wood=0, gold=0, produced=0, lost=0, buildings=0))
+    stats: dict = field(default_factory=lambda: dict(ore=0, crystal=0, wood=0, gold=0, oil=0, produced=0, lost=0, buildings=0))
     goal: str = ""
     reason: str = ""
     memory: dict = field(default_factory=dict)
@@ -199,6 +217,8 @@ class Team:
                 cap += SUPPLY.get(obj.kind, 0)
             for item in obj.queue:
                 used += PRODUCTS[item["product"]].pop
+        if self.flight:
+            used += sum(PRODUCTS[u["kind"]].pop for u in self.flight["passengers"])
         return used, min(MAX_POP, cap)
 
     def show(self, own, tick, hz):
@@ -206,7 +226,7 @@ class Team:
         idle = [u.id for u in own if u.kind == "worker" and not u.order]
         income = [
             sum(x[i] for x in self.deliveries if x[0] > tick - 60 * hz and len(x) > i)
-            for i in range(1, len(DEPOSITS) + 1)
+            for i in range(1, len(RESOURCES) + 1)
         ]
         return dict(
             name=NAMES[self.profile],
@@ -214,7 +234,13 @@ class Team:
             crystal=self.crystal,
             wood=self.wood,
             gold=self.gold,
+            oil=self.oil,
             income=income,
+            drone=self.drone.copy() if self.drone else None,
+            flight=(dict(self.flight, passengers=[dict(id=u["id"], kind=u["kind"])
+                                                 for u in self.flight["passengers"]])
+                    if self.flight else None),
+            airReady=self.air_ready.copy(),
             pop=pop,
             cap=cap,
             idle=idle,
@@ -230,7 +256,10 @@ class Team:
             for u in own
             if not u.remaining
         )
-        return value + sum(self.stats[k] for k in DEPOSITS) // 10
+        if self.flight:
+            value += sum((PRODUCTS[u["kind"]].ore + PRODUCTS[u["kind"]].crystal) * u["hp"] // u["max_hp"]
+                         for u in self.flight["passengers"])
+        return value + sum(self.stats[k] for k in RESOURCES) // 10
 
 
 def vision(objects, geo, alliances):
@@ -309,6 +338,11 @@ def public_world(game, side: int | None, *, planning=False):
         eliminated=game.eliminated.copy(),
         gates=list(game.board.gates),
         crossings=list(game.board.crossings),
+        post=plaza(game, side),
+        effects=[dict(kind=e["kind"], pos=e["pos"], end=e["end"], radius=AREAS[e["kind"]]["radius"])
+                 for e in game.effects
+                 if side is None or side in e["audience"]],
+        biomes="" if planning else game.board.biomes,
         river=[] if planning else list(game.board.river),
         lakes=[] if planning else list(game.board.lakes),
         bridges=list(game.board.bridges),

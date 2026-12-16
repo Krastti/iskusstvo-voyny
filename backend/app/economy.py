@@ -1,7 +1,8 @@
 """Construction, fabrication and a finite resource cycle. No browser dependencies."""
 
 from .balance import (
-    DEPOSITS,
+    RESOURCES,
+    CHARGES,
     FORTRESS_HP,
     HARVEST_SECONDS,
     MATERIALS,
@@ -11,6 +12,7 @@ from .balance import (
     REPAIR_HP,
     TOOL_BONUS,
     UPGRADES,
+    WELL_PERIOD,
 )
 from .grid import bit
 
@@ -25,7 +27,7 @@ def regrow(game):
     for key in due:
         tree = game.objects[int(key)]
         p = tree.pos
-        if (p not in occupied and sum(q in alive for q in game.geo.adj[p]) >= 2
+        if (p not in occupied and sum(q in alive and game.board.cactus(p) == game.board.cactus(q) for q in game.geo.adj[p]) >= 2
                 and game.geo.preserves_access(p, game.blocks)):
             tree.hp = tree.max_hp
             game.blocks.add(p)
@@ -37,6 +39,13 @@ def regrow(game):
 def produce(game):
     occupied = None
     for factory in list(game.actors.values()):
+        if factory.offline > game.tick:
+            continue
+        if factory.kind == "well" and not factory.remaining:
+            factory.work += 1
+            if factory.work >= game.hz * WELL_PERIOD:
+                credit(game, factory.side, "oil", 1)
+                factory.work = 0
         if not factory.queue or factory.remaining:
             continue
         job = factory.queue[0]
@@ -47,7 +56,9 @@ def produce(game):
         side = factory.side
         team = game.teams[side]
         product = job["product"]
-        if product in UPGRADES:
+        if product in CHARGES:
+            factory.charge = product
+        elif product in UPGRADES:
             team.upgrades.append(product)
             if product == "fortify":
                 for hq in game.own(side):
@@ -87,14 +98,17 @@ def closest_depot(game, worker):
     return None
 
 
-def deposit(game, worker):
-    side = game.teams[worker.side]
-    kind, count = worker.cargo["kind"], worker.cargo["amount"]
+def credit(game, owner, kind, count):
+    side = game.teams[owner]
     setattr(side, kind, getattr(side, kind) + count)
     side.stats[kind] += count
-    side.deliveries.append([game.tick, *(count if k == kind else 0 for k in DEPOSITS)])
+    side.deliveries.append([game.tick, *(count if k == kind else 0 for k in RESOURCES)])
     while side.deliveries and side.deliveries[0][0] <= game.tick - 60 * game.hz:
         side.deliveries.pop(0)
+
+
+def deposit(game, worker):
+    credit(game, worker.side, worker.cargo["kind"], worker.cargo["amount"])
     worker.cargo = {}
     worker.order.pop("depot", None)
 

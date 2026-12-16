@@ -17,7 +17,7 @@ from app.storage import Store
 def test_watershed_crossings_seams_and_opening_costs(seed, layout):
     b = frontier(seed, layout)
     geo = grid(b.size)
-    assert b.version == 2 and b.lakes and b.crossings and b.river
+    assert b.version >= 2 and b.lakes and b.crossings and b.river
     assert not (set(b.river) & set(b.lakes))
     assert set(b.bridges) <= set(b.river)
     assert (set(b.river) - set(b.bridges)) | set(b.lakes) <= b.walls
