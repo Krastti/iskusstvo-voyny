@@ -24,13 +24,14 @@ def climate(geo, rng):
     return cells.decode("ascii")
 
 
-def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings, *, water=None):
-    climate_map = climate(geo, rng) if water is None else basin(geo, rng, homes, water)
+def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings, *, water=None, square=None):
+    required = [p for k, p, _ in nodes if k == "oil"]
+    climate_map = climate(geo, rng) if water is None else basin(geo, rng, homes, water, required)
     # A trading square is open ground, not a blocking building on a bridge.
     crossing = centers[len(centers) // 2]
     choices = [crossing + dx for dx in (-5, 5) if crossing + dx in banks
                and crossing + dx not in walls]
-    post = rng.choice(choices) if choices else None
+    post = square if square is not None else rng.choice(choices) if choices else None
     if post is not None:
         occupied.update(geo.around(post, 3))
 
@@ -70,7 +71,7 @@ def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings, 
         occupied.update(set(geo.around(core, 13)) & padded)
 
     # Reachable surface oil belongs to the desert, never to the starting wallet.
-    if water is not None:
+    if water is not None and not required:
         oil_fields(geo, rng, homes, climate_map, nodes, padded)
     oil = []
     for _ in range(geo.count // 2300 if water is None else 0):

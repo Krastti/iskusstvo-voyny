@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from .balance import VERSION, rules
 from .orders import Refused, require
+from .model import public_world
 from .simulation import Game
 from .storage import Store
 
@@ -48,9 +49,25 @@ class Session:
         self.updated = 0
         self.last = monotonic()
         self.accumulated = 0.0
+        self.delta = False
+        self.stock = None
 
     def snapshot(self):
-        return dict(self.game.state(), match=self.match)
+        # A regular 256² observer frame repeats ~1 MB of coast, walls and
+        # thousands of unchanged trees. The bundled client opts in; always
+        # start/load/reconnect from a full snapshot on this ordered socket.
+        game = self.game
+        if not self.delta:
+            return dict(game.state(), match=self.match)
+        stock = {u.id: u.hp for u in game.resources.values() if u.kind != "wood" or u.hp}
+        previous, self.stock = self.stock, stock
+        if previous is None:
+            return dict(game.state(), match=self.match)
+        frame = public_world(game, None, observer_delta=True)
+        for key, hp in stock.items():
+            if previous.get(key) != hp:
+                frame["entities"].append(game.objects[key].show(game.hz, game.tick, None, False, game.geo.point))
+        return dict(frame, match=self.match, delta=True, removed=sorted(previous.keys() - stock.keys()))
 
     def listings(self):
         return dict(type="saves", saves=self.store.list())
@@ -79,6 +96,8 @@ class Session:
         self.preserve()
         self.store.save(game, identifier)
         self.game, self.match = game, identifier
+        self.stock = None
+        self.delta = data.get("compact") is True and game.options.mode == "watch" and game.board.version >= 5 and bool(game.sea)
         app.state.owner = self
         self.last = monotonic()
         self.accumulated = 0.0
@@ -171,7 +190,11 @@ class Session:
         rate = game.hz * game.speed
         self.accumulated += elapsed * rate
         changed = False
-        while self.accumulated >= 1 and not game.result:
+        # Service incoming commands and pause/speed changes even if the
+        # machine falls behind at ×4. Carry time debt, never skip a game tick.
+        steps = 0
+        while self.accumulated >= 1 and not game.result and (not game.sea or steps < 8):
+            steps += 1
             requests, self.pending = self.pending, []
             answers = game.step(requests)
             for (uid, _), (ok, message) in zip(requests, answers):

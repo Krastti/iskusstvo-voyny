@@ -1,8 +1,8 @@
 """One authoritative rulebook. Times in game seconds, five material wallets."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
-VERSION = "local-5"
+VERSION = "local-6"
 SIZE = 64
 LIMIT = 30 * 60
 MAX_POP = 100
@@ -13,6 +13,15 @@ INITIAL = (155, 55)
 SUPPLY = {"hq": 12, "house": 8, "factory": 0, "depot": 0, "lab": 0}
 NEW_BUILDINGS = ("academy", "well", "station", "airfield", "silo")
 SUPPLY.update(dict.fromkeys(NEW_BUILDINGS, 0))
+CIVIL_BUILDINGS = ("yard", "barracks", "tower", "port")
+SUPPLY.update(dict.fromkeys(CIVIL_BUILDINGS, 0))
+MODERN_SUPPLY = dict(SUPPLY, hq=0, house=0, barracks=6)
+BASE_SLOTS = 8
+START_WOOD = 90
+SHIPPING = dict(pickup=7, seats=8, speed=5)
+HELI_RADIUS = {80: 22, 128: 32, 256: 42}
+MINING = {"crystal": "gemcraft", "gold": "goldcraft"}
+YARD_REQUIRED = (*NEW_BUILDINGS, "lab", "barracks")
 # Guaranteed starting deposits stay separate: surface oil requires exploration.
 DEPOSITS = ("ore", "crystal", "wood", "gold")
 RESOURCES = (*DEPOSITS, "oil")
@@ -28,7 +37,8 @@ AREAS = {
 }
 # Discrete board limits. Both the HUD and commanders consume the same radius.
 REACH = {80: (20, 30, 40), 128: (32, 48, 64), 256: (64, 96, 128)}
-HIRE_SECONDS = 15 * 60
+LEGACY_HIRE = 15 * 60
+HIRE_SECONDS = 5 * 60
 
 
 def board_radius(size, upgrades):
@@ -38,6 +48,7 @@ def board_radius(size, upgrades):
 POST_RADIUS, CAPTURE_SECONDS, EXCHANGE_SECONDS = 3, 8, 30
 # One-way offers, no profitable reverse cycles (even with depot barter).
 OFFERS = {"ore": (14, 18), "gold": (14, 7)}
+MODERN_OFFERS = {**OFFERS, "crystal": (14, 9)}
 TREE_YIELDS, REGROW_SECONDS = 5, 90
 TRUCE_SECONDS = 120
 # Repeatable at a finished depot. Exchange never awards gathering points.
@@ -50,6 +61,9 @@ UNITS += ("shooter",)  # Exclusive to the post, never a factory job.
 TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt",
         "reach1": "standard", "reach2": "reach1"}
 JOBS["academy"] = tuple(TECH)
+JOBS["yard"] = tuple(MINING.values())
+JOBS["port"] = ("ship",)
+UPGRADES += JOBS["yard"]
 UPGRADES += tuple(TECH)
 HARVEST_SECONDS, PACK, TOOL_BONUS = 3, 7, 3
 REPAIR_HP, REPAIR_COST = 8, 1
@@ -156,8 +170,44 @@ PRODUCTS = {
     "armor": Price("Защита", 70, 40, 40, "Отряды получают на 1 урон меньше за контакт."),
     "power": Price("Усиление", 75, 45, 40, "Отряды наносят на 2 урона больше за контакт."),
 }
-NAMES = {"spark": "Искра", "bastion": "Бастион", "kite": "Коршун", "forge": "Кузнец", "human": "Игрок"}
+PRODUCTS.update(
+    yard=Price("Строительный двор", 40, 0, 27, "Открывает исследования добычи и сложные здания.", 330, wood=35),
+    barracks=Price("Казармы", 0, 0, 32, "Добавляют шесть мест в личной армии.", 360, wood=48, gold=28),
+    tower=Price("Сторожевая вышка", 18, 0, 22, "Обзор до 15 клеток, прикрытие до 6. Хребты закрывают обзор.",
+                220, reach=6, force=5, cooldown=2.2, sight=15, wood=32),
+    port=Price("Порт", 0, 0, 30, "Нужен берег моря. Принимает один транспортный корабль.", 345, wood=55),
+    ship=Price("Транспортный корабль", 0, 0, 26, "До восьми пассажиров. Нефть не расходуется.", wood=42),
+    gemcraft=Price("Обработка кристаллов", 35, 0, 32, "Открывает добычу и обмен кристаллов.", wood=21),
+    goldcraft=Price("Золотодобыча", 48, 0, 42, "Открывает добычу и обмен золота.", wood=28),
+)
+# Keep prices and population of the original tutorial and v1–v4 saves.
+MODERN_PRODUCTS = {
+    **PRODUCTS,
+    "worker": replace(PRODUCTS["worker"], pop=0),
+    "depot": replace(PRODUCTS["depot"], label="Полевой склад", ore=0, crystal=0, wood=28),
+    "factory": replace(PRODUCTS["factory"], crystal=0, wood=35),
+    "hq": replace(PRODUCTS["hq"], crystal=0, wood=85,
+                  description="Принимает добычу, обучает рабочих. Первый штаб даёт восемь мест в армии."),
+    "guard": replace(PRODUCTS["guard"], crystal=0),
+    "runner": replace(PRODUCTS["runner"], crystal=0),
+    "scout": replace(PRODUCTS["scout"], crystal=0),
+    "heavy": replace(PRODUCTS["heavy"], gold=21, pop=3),
+    "shooter": replace(PRODUCTS["shooter"], description="С 5:00 на своём посту после обработки кристаллов."),
+    "lab": replace(PRODUCTS["lab"], wood=21),
+    "well": replace(PRODUCTS["well"], wood=28),
+    "academy": replace(PRODUCTS["academy"], wood=28),
+    "armor": replace(PRODUCTS["armor"], gold=14),
+    "power": replace(PRODUCTS["power"], gold=21),
+    "reach2": replace(PRODUCTS["reach2"], gold=21),
+}
+
+NAMES = {"reactor": "Реактор", "cedar": "Кедр", "granite": "Гранит", "amber": "Янтарь",
+         "spark": "Искра", "bastion": "Бастион", "kite": "Коршун", "forge": "Кузнец", "human": "Игрок"}
 DOCTRINES = {
+    "reactor": "Коплю золото и нефть для поздней ветки. При угрозе штабу отложу исследования ради защиты",
+    "cedar": "Беру древесину, строю склады и казармы. Наука подождёт, пока растёт армия",
+    "granite": "Иду к кристаллам и посту за стрелками. Потеряю пост — перейду на стражей",
+    "amber": "Развиваю золотодобычу и нанимаю титанов. Если жила недоступна, соберу дешёвый отряд",
     "spark": "Ранний натиск оставляет мало защиты. При угрозе вернусь к штабу",
     "bastion": "Укрепляюсь, теряя темп. При численном перевесе выдвинусь",
     "kite": "Разведчики видят далеко, но уязвимы. Встречу заслон — сменю проход",
@@ -180,7 +230,12 @@ ORDERS = {
 def rules():
     return dict(
         products={name: vars(item) for name, item in PRODUCTS.items()},
+        modernProducts={name: vars(item) for name, item in MODERN_PRODUCTS.items()},
         supply=SUPPLY,
+        modernSupply=dict(MODERN_SUPPLY, hq=BASE_SLOTS),
+        shipping=SHIPPING,
+        yardRequired=YARD_REQUIRED,
+        mining=MINING,
         maxQueue=MAX_QUEUE,
         maxPop=MAX_POP,
         refund=REFUND,
@@ -189,5 +244,5 @@ def rules():
         air=AIR,
         charges=CHARGES,
         areas=AREAS,
-        market=dict(hire=HIRE_SECONDS, offers=OFFERS, radius=POST_RADIUS, capture=CAPTURE_SECONDS, wait=EXCHANGE_SECONDS),
+        market=dict(hire=HIRE_SECONDS, legacyHire=LEGACY_HIRE, offers=MODERN_OFFERS, radius=POST_RADIUS, capture=CAPTURE_SECONDS, wait=EXCHANGE_SECONDS),
     )

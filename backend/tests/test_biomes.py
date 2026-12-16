@@ -18,7 +18,7 @@ from app.simulation import Game
 def test_biomes_have_walkable_oil_and_comparable_delivery_times(layout, seed):
     b = frontier(seed, layout)
     geo = grid(b.size)
-    assert b.version == 4 and b == candidate(seed, b.attempt, layout)
+    assert b.version == 5 and b == candidate(seed, b.attempt, layout)
     assert {"f", "s"} <= {b.biomes[h] for h in b.homes}
     assert geo.count / 8 <= b.biomes.count("s") <= geo.count / 5 and b.biomes.count("f") > geo.count // 3
     assert b.biomes != frontier(seed + 1, layout).biomes
@@ -90,6 +90,9 @@ def test_oil_harvest_and_well_deliveries_are_distinct():
     home = g.board.homes[0]
     order = dict(action="build", ids=[worker.id], product="well", at=list(g.geo.point(home - 3)))
     assert not g.issue(0, "early", order)[0]
+    g.spawn("yard", 0, home + 3)
+    g.teams[0].upgrades.append("gemcraft")
+    g.teams[0].crystal = 50
     site = g.spawn("academy", 0, home - 2)
     assert g.issue(0, "drill", dict(action="research", product="drilling", ids=[site.id]))[0]
     for _ in range(g.hz * 24):

@@ -30,7 +30,7 @@ def fixtures(path):
     g.own(0)[1].pos = g.board.post + 1
     g.teams[0].ore, g.teams[0].crystal = 500, 300
     g.teams[0].wood, g.teams[0].oil = 90, 80
-    g.teams[0].upgrades = ["standard", "disrupt", "nova"]
+    g.teams[0].upgrades = ["gemcraft", "goldcraft", "standard", "disrupt", "nova"]
     g.observe()
     db = Store(str(path))
     try:

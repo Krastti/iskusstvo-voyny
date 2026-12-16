@@ -12,7 +12,7 @@ def starts(geo, rng):
                           rng.randint(23, 35) if i < 2 else rng.randint(92, 104)) for i in range(4))
 
 
-def basin(geo, rng, homes, water):
+def basin(geo, rng, homes, water, required=()):
     """Grow over the land frontier only, stop at the *exact* sampled area.
 
     An irregular, anisotropic flood avoids circles and thin disconnected islands.
@@ -21,7 +21,14 @@ def basin(geo, rng, homes, water):
     terrain = bytearray(b"f" * geo.count)
     budget = rng.randint((geo.count + 7) // 8, geo.count // 5)
     pending = [(0, rng.choice(homes))]
-    seen = {pending[0][1]}
+    if required:
+        root = required[0]
+        for home in sorted(homes, key=lambda h: geo.dist(h, root)):
+            path = geo.route(root, home, water)
+            if path:
+                pending = [(0, p) for p in sorted(set(required).union(path))]
+                break
+    seen = {p for _, p in pending}
     horizontal = rng.randint(5, 11)
     sand = []
     while pending and len(sand) < budget:

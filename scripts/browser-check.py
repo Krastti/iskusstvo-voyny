@@ -68,6 +68,7 @@ WebSocket.prototype.send = function(raw) {
           meter.visible = msg.teams.filter(Boolean).length; meter.result = msg.result;
           meter.alliances = msg.alliances; meter.mode = msg.options.mode;
           meter.profiles = msg.options.profiles; meter.homes = msg.homes;
+          meter.yard = msg.entities.some(e=>e.side === 0 && e.kind === 'yard' && e.progress === 1);
           meter.finished = msg.entities.some(e=>e.side === 0 && e.kind === 'depot' && e.progress === 1);
           meter.units = msg.entities.filter(x => x.order === 'Патруль').length;
           meter.actors = msg.entities.filter(x => x.kind === 'worker').length;
@@ -176,13 +177,13 @@ def start(page, layout, watch=False):
     page.locator("[name=opponent]").select_option("forge")
     page.get_by_role("button", name="Начать матч").click()
     page.locator("#battle").wait_for()
-    expected = 2 if layout == "duel" else 4
+    expected = 2 if layout == "duel" else 8 if layout in ("eight", "pairs") else 4
     page.wait_for_function("l => meter.layout === l && meter.tick > 0", arg=layout)
-    assert page.evaluate("meter.size") == (80 if expected == 2 else 128)
+    assert page.evaluate("meter.size") == {2:80, 4:128, 8:256}[expected]
     assert len(page.evaluate("meter.homes")) == expected
     assert page.evaluate("meter.visible") == (expected if watch else 1)
     assert page.evaluate("meter.alliances") == (
-        [0, 1, 0, 1] if layout == "teams" else list(range(expected))
+        [0, 1, 0, 1] if layout == "teams" else [0, 0, 1, 1, 2, 2, 3, 3] if layout == "pairs" else list(range(expected))
     )
     assert page.evaluate("meter.profiles[1]") == "forge"
     return page.evaluate("meter.home")
@@ -245,7 +246,7 @@ def verify_player(page):
     page.keyboard.press("Control+1")
     field_click(page, x, y)
     check_hud(page)
-    assert "Золото: ещё 21" in page.locator("[data-product=carts]").inner_text()
+    assert "Золотодобыча" in page.locator("[data-product=carts]").inner_text()
     page.locator("[data-product=worker]").click()
     page.wait_for_function("meter.queue===1")
     page.keyboard.press("1")
@@ -272,10 +273,23 @@ def verify_player(page):
     page.locator("[data-ui=pause]").click()
     page.wait_for_function("tick=>meter.tick>tick", arg=tick)
     page.wait_for_function("meter.finished && meter.notes.includes(523)", timeout=23000)
-    for kind, label in (("gold", "Запас в клетке"), ("wood", "Сборов осталось: 5 из 5")):
-        field_click(page, *page.evaluate(f"meter.deposits.{kind}.pos"))
-        assert label in page.locator("#inspect").inner_text()
-        page.locator("[data-gather]").click()
+    # No resource may be acquired through the UI before its independent research.
+    field_click(page, *page.evaluate("meter.deposits.gold.pos"))
+    assert page.locator("[data-gather]").is_disabled()
+    field_click(page, *page.evaluate("meter.deposits.wood.pos"))
+    assert "Сборов осталось: 5 из 5" in page.locator("#inspect").inner_text()
+    page.locator("[data-gather]").click()
+    page.wait_for_function("meter.timber >= 63", timeout=25000)
+    page.locator(".topbar [data-ui=idle]").click()
+    page.locator("[data-product=yard]").click()
+    field_click(page, x - 3, y)
+    page.wait_for_function("meter.yard", timeout=25000)
+    field_click(page, x - 3, y)
+    page.locator("[data-product=goldcraft]").click()
+    page.wait_for_function("meter.research.includes('goldcraft')", timeout=30000)
+    field_click(page, *page.evaluate("meter.deposits.gold.pos"))
+    assert "Запас в клетке" in page.locator("#inspect").inner_text()
+    page.locator("[data-gather]").click()
     page.wait_for_function("meter.treasury >= 21 && meter.timber > 0", timeout=25000)
     page.locator(".info-panel [data-ui=home]").click()
     page.locator("[data-product=carts]").click()

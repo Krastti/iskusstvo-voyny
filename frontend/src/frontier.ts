@@ -1,10 +1,16 @@
 // UI receives the same redacted world as the controller; never infer hidden occupants.
 import type { State, Point, Rules, Entity, Team, Unit } from "./types";
+import { teamMode } from "./match-ui";
 import { icon } from "./icons";
 
 export const coord = (s: State, p: number): Point => [p % s.size, Math.floor(p / s.size)];
 const eta = (s: State, end: number) => Math.max(0, Math.ceil((end - s.tick) / s.hz));
 const disabled = (why: string) => why ? `disabled title="${why}"` : "";
+export const modern = (s?: State | null) => !!s && s.generator >= 5;
+export const products = (s: State | null, rules: Rules) =>
+  (modern(s) ? rules?.modernProducts : null) ?? rules?.products;
+export const research = (resource: string): "gemcraft" | "goldcraft" | null => resource === "crystal" ? "gemcraft" : resource === "gold" ? "goldcraft" : null;
+export const shipping = (rules: Rules) => rules.shipping ?? { seats: 8, pickup: 7 };
 const hint = (why: string) => why ? `<small class="reason">${why}</small>` : "";
 
 export function inPlaza(s: State, [x, y]: Point, rules: Rules) {
@@ -17,7 +23,7 @@ export function postPanel(s: State, rules: Rules, opened: boolean, playing: bool
   const market = s.post;
   if (!market) return "";
   const team = s.teams[0];
-  const alliance = (id: number) => (s.options.layout === "teams" ? "Союз " : "Сторона ") + (id + 1);
+  const alliance = (id: number) => (teamMode(s.options.layout) ? "Союз " : "Сторона ") + (id + 1);
   const owner = market.ours ? "Наш" : !market.visible ? "В тумане"
     : market.owner == null ? "Нейтральный" : alliance(market.owner);
   const seconds = rules.market.capture, spent = (market.held ?? 0) / s.hz;
@@ -28,28 +34,34 @@ export function postPanel(s: State, rules: Rules, opened: boolean, playing: bool
     ${icon("post",16)} Торговый пост · ${owner} ${opened ? "▴" : "▾"}</button>
     ${market.contested ? '<b class="contest"> Спорная зона</b>' : ""}${progress}`;
   if (!opened) return summary;
-  const offers = (["ore", "gold"] as const).map(k => {
-    const [cost, receive] = rules.market.offers[k];
+  const offers = (Object.entries(rules.market.offers) as ["ore" | "gold" | "crystal", [number, number]][]).map(([k, [cost, receive]]) => {
+    if (!modern(s) && k === "crystal") return "";
+    const tech = research(k);
     const why = s.tick < s.truceUntil ? "Откроется в 2:00"
       : !playing || !team ? "Только наблюдение"
       : market.contested ? "В зоне соперник"
       : !market.ours ? "Займите площадь"
       : !market.staffed ? "Нужен отряд на посту"
+      : modern(s) && tech && !team.upgrades.includes(tech) ? "Сначала: " + products(s,rules)[tech].label
       : wait ? `Сделка через ${wait} с`
       : team.wood < cost ? `Не хватает ${cost-team.wood} древесины` : "";
     return `<button data-exchange="${k}" ${disabled(why)}><span class="wood">${icon("wood")} ${cost}</span> →
-      <span class="${k}">${icon(k)} ${receive} ${k==="ore"?"железа":"золота"}</span>${hint(why)}</button>`;
+      <span class="${k}">${icon(k)} ${receive} ${k==="ore"?"железа":k==="crystal"?"кристаллов":"золота"}</span>${hint(why)}</button>`;
   }).join("");
-  const price = rules.products.shooter;
-  const left = eta(s, rules.market.hire * s.hz);
+  const price = products(s, rules).shooter;
+  const start = modern(s) ? rules.market.hire : rules.market.legacyHire ?? 900;
+  const left = eta(s, start * s.hz);
+  const hiring = eta(s, market.hireReady ?? 0);
   const countdown = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
   const why = !playing || !team ? "Только наблюдение"
-    : left ? "С 15:00 · осталось " + countdown
+    : left ? "С " + (start / 60) + ":00 · осталось " + countdown
     : market.contested ? "В зоне соперник"
     : !market.ours ? "Займите площадь"
     : !market.staffed ? "Нужен свой или союзный отряд на посту"
     : !market.room ? "Освободите центр поста"
-    : team.pop + price.pop > team.cap ? "Постройте жильё"
+    : modern(s) && !team.upgrades.includes("gemcraft") ? "Изучите обработку кристаллов"
+    : hiring ? `Следующий наём через ${hiring} с`
+    : team.pop + price.pop > team.cap ? modern(s) ? "Нет мест в армии" : "Постройте жильё"
     : team.ore < price.ore ? "Не хватает железа: " + (price.ore - team.ore)
     : team.crystal < price.crystal ? "Не хватает кристаллов: " + (price.crystal - team.crystal) : "";
   const hire = `<button data-ui="hire" ${disabled(why)}>${icon("shooter")} Нанять стрелка
@@ -68,6 +80,8 @@ export function alerts(s: State, rules: Rules, playing: boolean) {
       ${trip.returning ? "Возврат" : "Рейс"} · ${trip.passengers.length} чел. · ${eta(s,trip.end)} с</button>
       ${trip.returning ? "" : '<button data-ui="recall" title="Вернуться к аэродрому без возврата нефти">Отозвать</button>'}</span>`);
   }
+  if (playing && t?.ship)
+    warnings.push(`<button data-jump="${t.ship.dest}">${icon("ship")} ${t.ship.returning ? "Возврат в порт" : "Морской рейс"} · ${t.ship.passengers.length} на борту · ${eta(s,t.ship.end)} с</button>`);
   if (playing && t?.drone)
     warnings.push(`<button data-jump="${t.drone.pos}">${icon("station")} Обзор · ${eta(s,t.drone.end)} с</button>`);
   return warnings.join("");
@@ -75,15 +89,35 @@ export function alerts(s: State, rules: Rules, playing: boolean) {
 
 export function eligible(s: State, rules: Rules, pad: Entity) {
   return s.entities.filter((u): u is Entity & {kind:Unit} => u.side === 0 && !(u.kind in rules.supply)
-    && Math.abs(u.pos[0] - pad.pos[0]) + Math.abs(u.pos[1] - pad.pos[1]) <= rules.air.pickup);
+    && Math.abs(u.pos[0] - pad.pos[0]) + Math.abs(u.pos[1] - pad.pos[1]) <= (pad.kind === "port" ? shipping(rules).pickup : rules.air.pickup));
 }
 
-export function landing(s: State, [x, y]: Point, count: number) {
+export function landing(s: State, [x, y]: Point, count: number, ship = false) {
   const p = y * s.size + x;
-  if (!count || s.fog[p] === "0") return false;
-  const busy = new Set(s.walls);
+  if (!count || (!ship && s.fog[p] === "0")) return false;
+  const walls = new Set(s.walls);
+  const busy = new Set(walls);
   for (const e of s.entities) busy.add(e.pos[1] * s.size + e.pos[0]);
   if (busy.has(p)) return false;
+  if (ship) {
+    const neighbors = (i: number) => [i % s.size > 0 ? i-1 : -1,
+      i % s.size < s.size-1 ? i+1 : -1, i-s.size, i+s.size]
+      .filter(q => q >= 0 && q < s.size ** 2);
+    const sea = new Set(s.sea ?? []);
+    const beach = (i: number) => neighbors(i).some(q => sea.has(q));
+    if (!beach(p)) return false;
+    const visited = new Set([p]), queue: [number, number][] = [[p, 0]];
+    let seats = 0;
+    for (const [q, steps] of queue) {
+      if (!busy.has(q) && beach(q) && ++seats === count) return true;
+      if (steps < 10) for (const next of neighbors(q))
+        if (!visited.has(next) && !walls.has(next)) {
+          visited.add(next);
+          queue.push([next, steps+1]);
+        }
+    }
+    return false;
+  }
   let free = 0;
   for (let i = -2; i <= 2; i++) for (let j = -2; j <= 2; j++) {
     if (Math.abs(i) + Math.abs(j) > 2 || x+i < 0 || y+j < 0 || x+i >= s.size || y+j >= s.size) continue;
@@ -102,6 +136,20 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
   }
   if (e.kind === "silo") return `<small>Дальность: ${t.radius} кл. · Улучшения в исследовательском центре</small>`;
   if (e.kind === "well") return `<p>${icon("oil")} ${rules.products.well.description}</p>`;
+  if (e.kind === "tower") {
+    const p = products(s,rules).tower;
+    return `<p>Обзор: ${p.sight} кл. · Охрана: ${p.reach} кл. Хребты закрывают обзор. В перемирие вышка не атакует.</p>`;
+  }
+  if (e.kind === "port") {
+    if (t.ship) return `<div class="passengers">На борту: ${t.ship.passengers.length} · До высадки: ${eta(s,t.ship.end)} с</div>`;
+    if (!e.shipReady) return "<p>Закажите судно для морской перевозки.</p>";
+    const spec = shipping(rules);
+    const list = eligible(s, rules, e).map(u => `<button data-passenger="${u.id}" aria-pressed="${selected.has(u.id)}"
+      ${selected.size >= spec.seats && !selected.has(u.id) ? "disabled" : ""}>${icon(u.kind, 14)} ${products(s,rules)[u.kind].label} №${u.id}</button>`);
+    return `<button data-ability="sail" ${disabled(selected.size ? "" : "Выберите пассажиров")}>${icon("ship")} Выбрать берег высадки</button>
+      <div class="passengers"><small>Мест: ${selected.size} / ${spec.seats} · До ${spec.pickup} шагов от порта</small>
+      ${list.join("") || "Подведите отряд к порту."}</div>`;
+  }
   if (e.kind !== "airfield" && e.kind !== "station") return "";
   const trip = t.flight, air = rules.air, survey = e.kind === "station";
   const action = survey ? "drone" : "transport", cost = survey ? air.droneCost : air.flightCost;
@@ -110,7 +158,7 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
     : !survey && !selected.size ? "Выберите пассажиров" : "";
   const command = `<button data-ability="${action}" ${disabled(why)}><b>${icon(action)}
     ${survey ? "Разведка" : "Выбрать высадку"} · <span class="oil">${icon("oil")} ${cost}</span></b>
-    <small>${survey ? "Обзор "+air.survey+" с" : "Рейс "+air.travel+" с"} · Отдых ${air.rest} с</small>${hint(why)}</button>`;
+    <small>${survey ? "Обзор "+air.survey+" с" : "Рейс "+air.travel+" с"+(t.heliRadius ? " · Дальность "+t.heliRadius+" кл." : "")} · Отдых ${air.rest} с</small>${hint(why)}</button>`;
   if (survey) return command;
   if (trip) return `<div class="passengers">На борту: ${trip.passengers.map(p => rules.products[p.kind].label+" №"+p.id).join(", ")}.
     ${trip.returning ? "Возвращаются" : "До высадки"}: ${eta(s,trip.end)} с</div>`;

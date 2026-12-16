@@ -50,6 +50,9 @@ def test_truce_capture_contest_and_two_currencies(speed):
     g.observe()
     control(g)
     assert g.market["owner"] == 0
+    assert not g.issue(0, "locked-gold", order)[0]
+    assert g.teams[0].wood == 56 and g.teams[0].gold == 0
+    g.teams[0].upgrades.append("goldcraft")
     assert g.issue(0, "once", order)[0]
     assert not g.issue(0, "once", order)[0]
     assert not g.issue(0, "cooldown", order)[0]
@@ -72,6 +75,7 @@ def test_allies_share_control_but_not_cost_or_cooldown():
     capture(g)
     for side in (0, 2):
         g.teams[side].wood = 14
+        g.teams[side].upgrades.append("goldcraft")
         assert g.issue(side, "deal", dict(action="exchange", product="gold", ids=[g.own(side)[0].id]))[0]
         assert g.teams[side].wood == 0 and g.teams[side].gold == 7
     assert g.teams[1].gold == 0
@@ -129,7 +133,8 @@ def test_hire_exact_opening_alliance_and_replay(layout, staff):
     factory = g.spawn("factory", 0, g.board.homes[0] - 3)
     team = g.teams[0]
     team.ore, team.crystal = 85, 25
-    g.tick = 15 * 60 * g.hz - 1
+    team.upgrades.append("gemcraft")
+    g.tick = 5 * 60 * g.hz - 1
     assert not g.issue(0, "locked", hire)[0]
     g.tick += 1
     assert not g.issue(0, "factory", dict(action="train", product="shooter", ids=[factory.id]))[0]
@@ -150,8 +155,9 @@ def test_hire_exact_opening_alliance_and_replay(layout, staff):
 
 def test_hire_requires_control_and_a_free_place():
     g = scenario()
-    g.tick = 15 * 60 * g.hz
+    g.tick = 5 * 60 * g.hz
     wallet = g.teams[0]
+    wallet.upgrades.append("gemcraft")
     wallet.ore, wallet.crystal = 500, 300
     order = dict(action="hire", ids=[g.own(0)[0].id])
     assert not g.issue(0, "neutral", order)[0]

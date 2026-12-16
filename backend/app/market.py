@@ -57,6 +57,7 @@ def plaza(game, side):
                     contested=len(present) > 1, staffed=present == {state["owner"]})
     if ours:
         data["ready"] = state["ready"][side]
+        data["hireReady"] = state.get("hire", {}).get(str(side), 0)
         if data.get("staffed"):
             data["room"] = hiring_cell(game) is not None
     return data

@@ -223,7 +223,7 @@ def test_redacted_construction_events_and_attack_animations():
     g = Game(dict(layout="teams"))
     unit = g.own(1)[2]
     x, y = g.geo.point(g.board.homes[1])
-    assert g.issue(1, "build", dict(action="build", ids=[unit.id], at=[x, y + 3], product="house"))[0]
+    assert g.issue(1, "build", dict(action="build", ids=[unit.id], at=[x, y + 3], product="tower"))[0]
     assert not g.state()["events"]
     assert public_world(g, None)["events"][-1]["cue"] == "foundation"
     visible = g.own(0)[1]

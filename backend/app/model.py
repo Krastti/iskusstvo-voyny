@@ -12,6 +12,10 @@ from .balance import (
     RESOURCES,
     INITIAL,
     MAX_POP,
+    MODERN_PRODUCTS,
+    MODERN_SUPPLY,
+    BASE_SLOTS,
+    HELI_RADIUS,
     NAMES,
     ORDERS,
     PRODUCTS,
@@ -26,7 +30,7 @@ class Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
 
-ProfileName = Literal["spark", "bastion", "kite", "forge"]
+ProfileName = Literal["spark", "bastion", "kite", "forge", "reactor", "cedar", "granite", "amber"]
 
 
 class Options(Strict):
@@ -34,20 +38,20 @@ class Options(Strict):
     map: Literal["valley", "islands", "ridge", "frontier"] = "valley"
     seed: int = Field(default=1, ge=0, lt=2**31)
     difficulty: Literal["easy", "normal", "hard"] = "normal"
-    layout: Literal["duel", "ffa", "teams"] = "duel"
-    profiles: list[ProfileName] | None = Field(default=None, min_length=2, max_length=4)
+    layout: Literal["duel", "ffa", "teams", "eight", "pairs"] = "duel"
+    profiles: list[ProfileName] | None = Field(default=None, min_length=2, max_length=8)
     opponent: ProfileName = "spark"
     hz: int = Field(default=10, ge=10, le=20)
     scenario: int | None = Field(default=None, ge=1, le=6)
 
     @model_validator(mode="after")
     def check_position(self):
-        n = 2 if self.layout == "duel" else 4
+        n = 2 if self.layout == "duel" else 8 if self.layout in ("eight", "pairs") else 4
         if self.profiles:
             if len(self.profiles) != n:
                 raise ValueError("Нужен профиль для каждой стороны")
             self.opponent = self.profiles[1]
-        if n == 4:
+        if n > 2:
             self.map = "frontier"
         if self.scenario and (n != 2 or self.profiles):
             raise ValueError("У позиции фиксированные стороны")
@@ -77,6 +81,7 @@ class Command(Strict):
         "hire",
         "drone",
         "transport",
+        "sail",
         "recall",
         "prepare",
         "activate",
@@ -92,7 +97,7 @@ class Command(Strict):
     def check_shape(self):
         if len(set(self.ids)) != len(self.ids):
             raise ValueError("Повтор объекта")
-        if self.action in ("move", "advance", "patrol", "rally", "build", "drone", "transport", "activate") and self.at is None:
+        if self.action in ("move", "advance", "patrol", "rally", "build", "drone", "transport", "sail", "activate") and self.at is None:
             raise ValueError("Нужна точка")
         if self.action in ("build", "train", "research") and self.product not in PRODUCTS:
             raise ValueError("Нужен тип")
@@ -125,6 +130,10 @@ class Entity:
     hit_pos: int | None = None
     offline: int = 0
     charge: str | None = None
+    ship_ready: bool = False
+    damaged_at: int = -1000
+    repaired_at: int = -1000
+    repair_credit: int = 0
 
     @property
     def unit(self):
@@ -166,6 +175,8 @@ class Entity:
         if self.offline > tick:
             data["offline"] = self.offline
         if private and self.side >= 0:
+            if self.kind == "port":
+                data["shipReady"] = self.ship_ready
             if self.charge:
                 data["charge"] = self.charge
             action = self.order.get("action")
@@ -200,6 +211,8 @@ class Team:
     gold: int = 0
     oil: int = 0
     upgrades: list[str] = field(default_factory=list)
+    modern: bool = False
+    ship: dict | None = None
     drone: dict | None = None
     flight: dict | None = None
     air_ready: dict = field(default_factory=lambda: dict(drone=0, transport=0))
@@ -211,16 +224,27 @@ class Team:
     reason: str = ""
     memory: dict = field(default_factory=dict)
 
+    @property
+    def prices(self):
+        return MODERN_PRODUCTS if self.modern else PRODUCTS
+
     def capacity(self, own):
         used = cap = 0
+        prices = self.prices
+        supply = MODERN_SUPPLY if self.modern else SUPPLY
+        has_hq = False
         for obj in own:
-            used += PRODUCTS[obj.kind].pop
+            used += prices[obj.kind].pop
             if not obj.remaining:
-                cap += SUPPLY.get(obj.kind, 0)
+                cap += supply.get(obj.kind, 0)
+                has_hq |= obj.kind == "hq"
             for item in obj.queue:
-                used += PRODUCTS[item["product"]].pop
-        if self.flight:
-            used += sum(PRODUCTS[u["kind"]].pop for u in self.flight["passengers"])
+                used += prices[item["product"]].pop
+        if has_hq and self.modern:
+            cap += BASE_SLOTS  # Extra HQs cannot bypass the gold requirement.
+        for trip in (self.flight, self.ship):
+            if trip:
+                used += sum(prices[u["kind"]].pop for u in trip["passengers"])
         return used, min(MAX_POP, cap)
 
     def show(self, own, tick, hz):
@@ -243,6 +267,11 @@ class Team:
                                                  for u in self.flight["passengers"]])
                     if self.flight else None),
             airReady=self.air_ready.copy(),
+            modern=self.modern,
+            ship=(dict(self.ship, passengers=[dict(id=u["id"], kind=u["kind"])
+                                             for u in self.ship["passengers"]])
+                  if self.ship else None),
+            reserved=sum(self.prices[item["product"]].pop for u in own for item in u.queue),
             pop=pop,
             cap=cap,
             idle=idle,
@@ -253,21 +282,50 @@ class Team:
         )
 
     def score(self, own):
+        def cost(kind):
+            price = self.prices[kind]
+            return price.ore + price.crystal + (price.wood + price.gold if self.modern else 0)
+
         value = sum(
-            (PRODUCTS[u.kind].ore + PRODUCTS[u.kind].crystal) * u.hp // u.max_hp
+            cost(u.kind) * u.hp // u.max_hp
             for u in own
             if not u.remaining
         )
-        if self.flight:
-            value += sum((PRODUCTS[u["kind"]].ore + PRODUCTS[u["kind"]].crystal) * u["hp"] // u["max_hp"]
-                         for u in self.flight["passengers"])
+        for trip in (self.flight, self.ship):
+            if trip:
+                value += sum(cost(u["kind"]) * u["hp"] // u["max_hp"] for u in trip["passengers"])
         return value + sum(self.stats[k] for k in RESOURCES) // 10
 
 
-def vision(objects, geo, alliances):
+def tower_sight(game, pos):
+    """Cache static terrain shadows by tower tile, never by team visibility."""
+    if pos in game.tower_masks:
+        return game.tower_masks[pos]
+    geo, radius = game.geo, PRODUCTS["tower"].sight
+    x, y = geo.point(pos)
+    mask = geo.disk(pos, radius)
+    for p in geo.around(pos, 2 * radius):
+        if not (mask & bit(p)):
+            continue
+        a, b = geo.point(p)
+        dx, dy = a - x, b - y
+        steps = max(abs(dx), abs(dy))
+        for i in range(1, steps):
+            sample = geo.cell(x + round(dx * i / steps), y + round(dy * i / steps))
+            if sample in game.ridges:
+                mask &= ~bit(p)
+                break
+    game.tower_masks[pos] = mask
+    return mask
+
+
+def vision(objects, geo, alliances, game=None):
     masks = [0] * len(alliances)
     for obj in objects:
         if obj.side >= 0:
+            if game is not None and obj.kind == "tower" and not obj.remaining:
+                masks[alliances[obj.side]] |= tower_sight(game, obj.pos)
+                continue
             masks[alliances[obj.side]] |= geo.disk(
                 obj.pos, 2 if obj.remaining else PRODUCTS[obj.kind].sight
             )
@@ -287,19 +345,37 @@ def fog(explored: int, visible: int, count: int):
 _BINARY = bytes.maketrans(b"01", b"\x00\x01")
 
 
-def public_world(game, side: int | None, *, planning=False):
+def visible_ships(game, side):
+    visible = []
+    for index, team in enumerate(game.teams):
+        trip = team.ship
+        if index == side or not trip:
+            continue
+        path = trip["path"]
+        step = (len(path) - 1) * (game.tick - trip["start"]) // (trip["end"] - trip["start"])
+        p = path[min(len(path)-1, max(0, step))]
+        if bit(p) & game.eyes[side]:
+            visible.append(p)
+    return visible
+
+
+def public_world(game, side: int | None, *, planning=False, observer_delta=False):
+    # A delta may only follow a full spectator frame, never a private view.
+    if observer_delta and (side is not None or planning):
+        raise ValueError("Разностный кадр доступен только наблюдателю")
     eyes = game.eyes[side] if side is not None else None
     teams = [None] * len(game.teams)
     for s, team in enumerate(game.teams):
         if side is None or side == s or game.result:
             teams[s] = team.show(game.own(s), game.tick, game.hz)
+            teams[s]["heliRadius"] = HELI_RADIUS.get(game.board.size, 0) if team.modern else 0
             teams[s]["radius"] = board_radius(game.board.size, team.upgrades)
     entities = []
     # Static deposits are often thousands of cells. Players and planners only
     # enumerate discovered nodes. A harvested tree stays in memory under fog.
     known = game.teams[side].nodes if side is not None else {}
     sources = (game.objects[int(key)] for key in known) if side is not None else game.resources.values()
-    for obj in chain(game.actors.values(), sources):
+    for obj in chain(game.actors.values(), () if observer_delta else sources):
         if obj.side < 0:
             stock = obj.hp if side is None else known[str(obj.id)]
             if obj.kind == "wood" and not stock:
@@ -311,7 +387,9 @@ def public_world(game, side: int | None, *, planning=False):
         else:
             continue
         entities.append(data)
-    plane = "2" * game.geo.count if eyes is None else fog(game.teams[side].explored, eyes, game.geo.count)
+    plane = "" if observer_delta else "2" * game.geo.count
+    if eyes is not None:
+        plane = fog(game.teams[side].explored, eyes, game.geo.count)
     events = []
     for entry in () if planning else reversed(game.events):
         if side is None or entry["side"] in (side, -1):
@@ -347,16 +425,19 @@ def public_world(game, side: int | None, *, planning=False):
                          if side is None or side == e["side"] else {}))
                  for e in game.effects
                  if side is None or side in e["audience"]],
-        biomes="" if planning else game.board.biomes,
+        biomes="" if planning or observer_delta else game.board.biomes,
         river=[] if planning else list(game.board.river),
         lakes=[] if planning else list(game.board.lakes),
         bridges=list(game.board.bridges),
+        sea=game.sea if planning else [] if observer_delta else list(game.board.sea),
+        otherShips=visible_ships(game, side) if side is not None else [],
+        heart=list(game.board.heart),
         passes=[] if planning else list(game.board.passes),
         truceUntil=game.truce_until,
         regrowSeconds=game.regrow_seconds,
         generator=game.board.version,
         attempt=game.board.attempt,
-        walls=game.board.walls if planning else sorted(game.board.walls),
+        walls=game.board.walls if planning else [] if observer_delta else sorted(game.board.walls),
         entities=entities,
         fog=plane,
         teams=teams,
