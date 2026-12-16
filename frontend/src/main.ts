@@ -1,5 +1,6 @@
 import "./style.css";
 import { Lan, roomMenu, type LanReply, type LanRequest } from "./lan";
+import { networkMenu, roomLink } from "./network";
 import { asPlayer } from "./lan-view";
 import { menu, game, help } from "./layout";
 import { audio } from "./audio";
@@ -1315,6 +1316,9 @@ document.addEventListener("click", (e) => {
     case "new":
       newDialog(false);
       break;
+    case "network":
+      open("network", networkMenu + `<div class="dialog-actions">${back}</div>`);
+      break;
     case "watch":
       newDialog(true);
       break;
@@ -1433,6 +1437,12 @@ document.addEventListener("submit", (e) => {
   const f = e.target as HTMLFormElement;
   const d = new FormData(f);
   e.preventDefault();
+  if (f.id === "networkJoin") {
+    const link = roomLink(String(d.get("invite")));
+    if (link) location.assign(link);
+    else say("Вставьте полную ссылку из лобби, включая #join=…");
+    return;
+  }
   if (f.id === "newForm") {
     const options = recruitOptions(d, mode);
     if (![...waiting.values()].some((p) => ["start", "create"].includes(p.request.type)))

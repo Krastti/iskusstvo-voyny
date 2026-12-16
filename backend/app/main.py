@@ -23,7 +23,7 @@ from .storage import Store
 @asynccontextmanager
 async def lifespan(app):
     lan_ip = os.environ.get("RTS_LAN_IP")
-    app.state.room = Room(lan_ip) if lan_ip is not None else None
+    app.state.room = Room(lan_ip, mode=os.getenv("RTS_LAN_MODE", "lan")) if lan_ip is not None else None
     app.state.store = Store(":memory:" if app.state.room else os.environ.get("SQLITE_PATH", "game.sqlite3"))
     app.state.owner = None
     try:

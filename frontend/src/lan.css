@@ -50,3 +50,19 @@
   display: block;
   color: var(--teal);
 }
+
+.network-entry {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.network-entry > div { display: flex; gap: 8px; }
+.network-entry input { flex: 1; min-width: 0; }
+.network-entry label { font-weight: 650; }
+.network-entry p { margin: 0; color: var(--muted); }
+.network-entry code, .network-entry summary { color: var(--teal); }
+.network-entry summary { cursor: pointer; margin-bottom: 5px; }
+.network-entry pre { white-space: pre-wrap; overflow-wrap: anywhere; }

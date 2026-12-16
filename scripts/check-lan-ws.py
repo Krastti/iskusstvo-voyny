@@ -1,8 +1,9 @@
-"""Smoke-test the real LAN Compose listeners over two loopback addresses."""
+"""Smoke-test separate host and guest listeners in an isolated LAN or Radmin setup."""
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
+from ipaddress import IPv4Address
 import json
 from time import monotonic, sleep
 from urllib.parse import parse_qs, urlsplit
@@ -35,8 +36,8 @@ class Client:
 
 
 @contextmanager
-def client(host=False):
-    address = "127.0.0.1:8081" if host else "127.0.0.2:8081"
+def client(guest_ip, *, host=False):
+    address = "127.0.0.1:8081" if host else f"{guest_ip}:8081"
     end = monotonic() + 15
     while True:
         try:
@@ -63,12 +64,12 @@ def headquarters(frame, index):
     return next(o["id"] for o in frame["entities"] if o["kind"] == "hq")
 
 
-def main():
-    with client(host=True) as host:
+def main(guest_ip):
+    with client(guest_ip, host=True) as host:
         host.ask("create", options=dict(map="frontier", seed=17, profiles=["bastion", "spark"]))
         invite = urlsplit(host.read("lobby")["link"])
-        assert invite.netloc == "127.0.0.2:8081" and host.token
-        with client() as guest:
+        assert invite.netloc == f"{guest_ip}:8081" and host.token
+        with client(guest_ip) as guest:
             guest.ask("peek", invite=parse_qs(invite.fragment)["join"][0])
             assert guest.read("lobby")["link"] is None
             guest.ask("join", name="Гость", slot=1)
@@ -88,7 +89,7 @@ def main():
             host.ask("speed", speed=8)
         offline = host.read("state", lambda m: m["lan"]["offline"] == [1])
         later = host.read("state", lambda m: m["tick"] > offline["tick"] and m["speed"] == 8)
-        with client() as again:
+        with client(guest_ip) as again:
             again.ask("resume", token=guest.token)
             returned = again.read("state")
             assert returned["match"] == local["match"] and returned["tick"] >= later["tick"]
@@ -101,11 +102,11 @@ def main():
             print("LAN OK: two private seats, orders, clock ×8, disconnect, resume, result, close")
 
 
-def eight():
+def eight(guest_ip):
     """Report delivered ticks separately from browser rendering and AI load."""
     profiles = ["bastion", "spark", "kite", "forge", "cedar", "amber", "granite", "reactor"]
     with ExitStack() as stack:
-        peers = [stack.enter_context(client(host=i == 0)) for i in range(8)]
+        peers = [stack.enter_context(client(guest_ip, host=i == 0)) for i in range(8)]
         host = peers[0]
         options = dict(map="frontier", seed=17, layout="eight", profiles=profiles)
         host.ask("create", compact=True, options=options)
@@ -142,7 +143,7 @@ def eight():
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--eight", action="store_true", help="Run the optional eight-client load check")
-    if parser.parse_args().eight:
-        eight()
-    else:
-        main()
+    parser.add_argument("--guest-ip", type=IPv4Address, default="127.0.0.2",
+                        help="IPv4 configured for the disposable guest listener")
+    args = parser.parse_args()
+    (eight if args.eight else main)(args.guest_ip)

@@ -221,3 +221,43 @@ def test_lan_rate_switch_and_pause_preserve_tick_fraction(monkeypatch):
             await room.shutdown()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("ip,mode", [
+    ("26.12.34.56", "lan"), ("26.12.34.56", "other"),
+    ("26.0.0.0", "radmin"), ("26.255.255.255", "radmin"),
+    ("26.1.2.3/8", "radmin"), ("0.0.0.0", "radmin"), ("8.8.8.8", "radmin"),
+    ("127.0.0.2", "radmin"), ("192.168.10.8", "radmin"), ("::1", "radmin"),
+])
+def test_radmin_and_private_lan_are_disjoint(ip, mode):
+    with pytest.raises(ValueError):
+        Room(ip, mode=mode)
+
+
+def test_radmin_explicit_address_and_invitation(monkeypatch):
+    address = "26.12.34.56"
+    monkeypatch.setenv("RTS_LAN_IP", address)
+    monkeypatch.delenv("RTS_LAN_MODE", raising=False)
+    with pytest.raises(ValueError), TestClient(app):
+        pass
+    monkeypatch.setenv("RTS_LAN_MODE", "radmin")
+    with TestClient(app) as c:
+        host = {"host": "127.0.0.1:8081", "origin": "http://127.0.0.1:8081", "x-rts-listener": "8081"}
+        guest = {"host": address + ":8081", "origin": "http://" + address + ":8081", "x-rts-listener": "8080"}
+        for delta in [{"host": "26.12.34.57:8081", "origin": "http://26.12.34.57:8081"},
+                      {"origin": "http://26.12.34.57:8081"}, {"x-rts-listener": "8081"}]:
+            with pytest.raises(WebSocketDisconnect), c.websocket_connect("/api/ws", headers={**guest, **delta}):
+                pass
+        with c.websocket_connect("/api/ws", headers=host) as owner:
+            assert owner.receive_json()["lan"]["host"]
+            owner.send_json(dict(id="1", type="create", options=dict(map="frontier", seed=17, profiles=["spark", "kite"])))
+            reply = owner.receive_json()
+            while reply["type"] != "lobby":
+                assert reply.get("ok", True), reply
+                reply = owner.receive_json()
+            assert reply["link"] == f"http://{address}:8081/#join={app.state.room.invite}"
+            with c.websocket_connect("/api/ws", headers=guest) as visitor:
+                assert not visitor.receive_json()["lan"]["host"]
+                visitor.send_json(dict(id="2", type="peek", invite=app.state.room.invite))
+                assert visitor.receive_json()["ok"]
+                assert visitor.receive_json()["link"] is None
