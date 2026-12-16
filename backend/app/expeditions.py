@@ -20,12 +20,13 @@ def fly(game, side, group, action, dest, require):
     survey = action == "drone"
     cost = AIR["droneCost" if survey else "flightCost"]
     require(building.kind == ("station" if survey else "airfield"), "Выберите нужное здание")
-    require(team.air_ready[action] <= game.tick, "Подождите до следующего вылета")
+    require((building.ready if survey else team.air_ready[action]) <= game.tick, "Подождите до следующего вылета")
     require(team.oil >= cost, f"Нужно нефти: {cost}")
     if survey:
-        require(not passengers and not team.drone, "Один разведывательный вылет за раз")
+        require(not passengers, "Выберите одну станцию")
         end = game.tick + AIR["survey"] * game.hz
-        team.drone = dict(origin=building.pos, pos=dest, start=game.tick, end=end)
+        team.drones.append(dict(origin=building.pos, pos=dest, start=game.tick, end=end))
+        building.ready = end + AIR["rest"] * game.hz
         message = "Разведка начата"
     else:
         if team.modern:
@@ -49,8 +50,8 @@ def fly(game, side, group, action, dest, require):
         team.flight = dict(origin=building.pos, pos=dest, start=game.tick, end=end, returning=False,
                            passengers=[vars(u) for u in passengers])
         message = f"Вылет: пассажиров {len(passengers)}"
+        team.air_ready[action] = end + AIR["rest"] * game.hz
     team.oil -= cost
-    team.air_ready[action] = end + AIR["rest"] * game.hz
     game.notice(side, message, dest)
     return message
 
@@ -68,9 +69,9 @@ def return_home(game, side):
 
 def update_air(game):
     for side, team in enumerate(game.teams):
-        if team.drone and game.tick + 1 >= team.drone["end"]:
-            game.notice(side, "Дрон вернулся", team.drone["origin"])
-            team.drone = None
+        # Equal durations keep the surveys ordered by their return tick.
+        while team.drones and game.tick + 1 >= team.drones[0]["end"]:
+            game.notice(side, "Дрон вернулся", team.drones.pop(0)["origin"])
         trip = team.flight
         if not trip or game.tick + 1 < trip["end"]:
             continue
@@ -102,8 +103,8 @@ def update_air(game):
 
 def air_vision(game):
     for side, team in enumerate(game.teams):
-        if team.drone:
-            mask = game.geo.disk(team.drone["pos"], AIR["reveal"])
+        for drone in team.drones:
+            mask = game.geo.disk(drone["pos"], AIR["reveal"])
             for i, alliance in enumerate(game.alliances):
                 if alliance == game.alliances[side]:
                     game.eyes[i] |= mask

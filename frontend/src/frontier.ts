@@ -1,5 +1,6 @@
 // UI receives the same redacted world as the controller; never infer hidden occupants.
 import type { State, Point, Rules, Entity, Team, Unit } from "./types";
+import { surveys } from "./flights";
 import { requiresMark } from "./board";
 import { teamMode } from "./match-ui";
 import { icon } from "./icons";
@@ -146,8 +147,8 @@ export function alerts(s: State, rules: Rules, playing: boolean) {
   }
   if (playing && t?.ship)
     warnings.push(`<button data-jump="${t.ship.dest}">${icon("ship")} ${t.ship.returning ? "Возврат в порт" : "Морской рейс"} · ${t.ship.passengers.length} на борту · ${eta(s,t.ship.end)} с</button>`);
-  if (playing && t?.drone)
-    warnings.push(`<button data-jump="${t.drone.pos}">${icon("station")} Обзор · ${eta(s,t.drone.end)} с</button>`);
+  if (playing) for (const drone of surveys(t))
+    warnings.push(`<button data-jump="${drone.pos}">${icon("station")} Обзор · ${eta(s,drone.end)} с</button>`);
   return warnings.join("");
 }
 
@@ -192,16 +193,19 @@ export function landing(s: State, [x, y]: Point, count: number, ship = false) {
 
 export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: Set<number>) {
   if (e.offline) return `<p>Временно отключено · ${eta(s,e.offline)} с</p>`;
-  if (t.industry && e.kind === "mine") {
+  const output = rules.mine.outputs[e.kind];
+  if (t.industry && output) {
+    const [resource, count] = output;
+    const units = {ore:"железа", crystal:"кристалла", gold:"золота", wood:"древесины", oil:"нефти"};
     const worker = s.entities.find(u => u.side === e.side && u.mineId === e.id);
-    const rate = `+${rules.mine.yieldPerWorker} железа / ${rules.mine.period} с`;
+    const rate = `+${count} ${units[resource]} / ${rules.mine.period} с`;
     if (worker) {
       const here = Math.abs(e.pos[0] - worker.pos[0]) + Math.abs(e.pos[1] - worker.pos[1]) === 1;
       const wait = Math.ceil(rules.mine.period - (worker.mineTicks ?? 0) / s.hz);
-      return `<small class="rule-note">${icon("ore")} ${rate} · Рабочий №${worker.id} · ${here ? "До выдачи: " + wait + " с" : "В пути"}</small>
+      return `<small class="rule-note">${icon(resource)} ${rate} · Рабочий №${worker.id} · ${here ? "До выдачи: " + wait + " с" : "В пути"}</small>
         <button data-release-miner="${worker.id}">${icon("stop")} Снять рабочего</button>`;
     }
-    const why = e.hp < e.maxHp ? "Сначала отремонтируйте шахту" : !t.idle.length ? "Нет свободных рабочих" : "";
+    const why = e.hp < e.maxHp ? "Сначала отремонтируйте здание" : !t.idle.length ? "Нет свободных рабочих" : "";
     return `<button data-assign-miner="${e.id}" ${disabled(why)}><b>${icon("worker")} Назначить рабочего</b>
       <small>${rate} · Одно рабочее место</small>${hint(why)}</button>`;
   }
@@ -246,7 +250,7 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
   if (e.kind !== "airfield" && e.kind !== "station") return "";
   const trip = t.flight, air = rules.air, survey = e.kind === "station";
   const action = survey ? "drone" : "transport", cost = survey ? air.droneCost : air.flightCost;
-  const wait = eta(s, t.airReady[action]);
+  const wait = eta(s, survey ? e.available ?? t.airReady.drone : t.airReady.transport);
   const why = wait ? `Готовность через ${wait} с` : cost > t.oil ? `Не хватает ${cost-t.oil} нефти`
     : !survey && !selected.size ? "Выберите пассажиров" : "";
   const command = `<button data-ability="${action}" ${disabled(why)}><b>${icon(action)}

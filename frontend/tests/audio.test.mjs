@@ -106,3 +106,13 @@ test("Public animation clock, pause, proximity, restoration and fog-only warning
   assert.deepEqual(cues(flying,{...redacted,tick:101,effects:[]}),["return","land","pulse"]);
   assert.deepEqual(cues(redacted,{...redacted,tick:101,effects:[],fog:"1".repeat(4096)}),[]);
 });
+
+test("Second survey has its own model and start/return cues", () => {
+  const a = {origin:0,pos:30,start:1,end:101}, b = {origin:1,pos:31,start:2,end:102};
+  const frame = (tick, drones) => ({...state, tick, size:64, teams:[{drone:drones[0],drones},null]});
+  const first = frame(40,[a]), both = frame(41,[a,b]), last = frame(101,[b]);
+  assert.deepEqual(airframes(both).map(f=>f.pos), [[30,0],[31,0]]);
+  assert.deepEqual(cues(first,both), ["survey"]);
+  assert.deepEqual(cues(both,last), ["return"]);
+  assert.equal(airframes(last).length,1);
+});

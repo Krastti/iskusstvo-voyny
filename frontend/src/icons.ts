@@ -63,6 +63,9 @@ const paths: Record<string, string> = {
   help: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9a3 3 0 1 1 5 2l-2 2v1 M12 17h.1",
 };
 paths.sail = paths.ship;
+paths.sawing = paths.sawmill = "M3 19h18M4 16h16v-3H4z M6 13a6 6 0 1 1 12 0M12 5V2m6 6 2-2M6 8 4 6";
+paths.goldshafts = paths.goldmine = paths.gold;
+paths.gemshafts = paths.crystalmine = paths.crystal;
 paths.gemcraft = paths.crystal;
 paths.goldcraft = paths.gold;
 paths.guard = paths.armor = paths.hold;

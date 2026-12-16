@@ -374,7 +374,7 @@ class Commander(AdaptivePolicy):
             and p not in self.view["bridges"]
             and all(self.geo.square_distance(p, center) > POST_RADIUS**2 for center in self.landmarks)
             and self.view["fog"][p] == "2"
-            and (not self.campaign or kind == "hq" or any(
+            and (not self.campaign or kind in ("hq", "depot") or any(
                 u["kind"] == "hq" and self.geo.square_distance(self.position(u), p) <= self.team["buildRadius"]**2
                 for u in self.built))
             and (kind == "port" or self.geo.dist(p, anchor) >= 2)
@@ -490,7 +490,7 @@ class Commander(AdaptivePolicy):
                 self.investment(self.command("transport", [pad, *people[:AIR["seats"]]], site), reason)
                 self.funds[4] -= AIR["flightCost"]
         station = active.get("station")
-        if (station and not team["drone"] and team["airReady"]["drone"] <= self.tick
+        if (station and station.get("available", 0) <= self.tick
                 and self.funds[4] >= AIR["droneCost"] and self.time >= self.mem.get("surveyAfter", 0)):
             areas = [self.pass_at(self.main), self.pass_at(self.alt), self.foe]
             if self.view["post"]:

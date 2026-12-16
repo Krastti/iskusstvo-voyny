@@ -217,7 +217,8 @@ class AdaptivePolicy(RegionalPolicy, IndustryPolicy, ModernPolicy):
         return any(self.geo.square_distance(p, h) <= self.team["buildRadius"]**2 for h in self.bases)
 
     def specials(self, target):
-        active = {u["kind"]: u for u in self.built if not u["queue"] and not self.reserved(u)}
+        active = {u["kind"]: u for u in self.built if not u["queue"] and not self.reserved(u)
+                  and (u["kind"] != "station" or u.get("available", 0) <= self.tick)}
         if self.truce:
             return
         if self.deferred("drone"):
@@ -250,7 +251,7 @@ class AdaptivePolicy(RegionalPolicy, IndustryPolicy, ModernPolicy):
             self.survey(active, self.foe, "проверяю сведения о дальнем секторе")
 
     def survey(self, active, pos, why):
-        if ("station" in active and not self.team["drone"] and self.team["airReady"]["drone"] <= self.tick
+        if ("station" in active
                 and self.funds[4] >= rules.AIR["droneCost"]):
             self.investment(self.command("drone", [active.pop("station")], pos), why)
             self.funds[4] -= rules.AIR["droneCost"]

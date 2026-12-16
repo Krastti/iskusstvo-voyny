@@ -1,12 +1,22 @@
 import type { Building, Entity, Point, State, Team } from "./types";
 
+export const works = ["mine", "goldmine", "crystalmine", "sawmill"] as const;
+
+export function needsDistrict(kind: Building | null) {
+  return kind !== "hq" && kind !== "depot";
+}
+
+export function byForest(s: State, [x, y]: Point) {
+  return s.forest?.some(p => Math.abs(p % s.size - x) <= 1 && Math.abs(Math.floor(p / s.size) - y) <= 1) ?? false;
+}
+
 export function activeBases(s: State): Entity[] {
   return s.entities.filter(e => e.side === 0 && e.kind === "hq" && e.progress === 1 && (!e.offline || e.offline <= s.tick));
 }
 
 export function insideZone(s: State, kind: Building | null, [x, y]: Point): boolean {
   const t = s.teams[0];
-  return !t?.campaign || kind === "hq" ||
+  return !t?.campaign || !needsDistrict(kind) ||
     activeBases(s).some(e => (x - e.pos[0])**2 + (y - e.pos[1])**2 <= t.buildRadius**2);
 }
 

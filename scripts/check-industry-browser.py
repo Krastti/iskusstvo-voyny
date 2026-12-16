@@ -88,11 +88,11 @@ def exercise(page, checks, out):
         wait("r=>board.teams[0].buildRadius===r", arg=radius)
     click(".topbar [data-ui=idle]")
     click("[data-product=depot]")
-    wait("document.getElementById('guide').textContent.includes('8 кл.')")
-    # Prefer the exact cardinal border; allow for variable coasts and resources.
+    wait("document.getElementById('guide').textContent.includes('вне зоны штаба')")
+    # A depot may be placed on either side of the border.
     spot = read("""(() => {
         const [x,y] = meter.home, size=board.size;
-        for (const r of [8,7,6]) for (const [a,b] of [[x-r,y],[x,y-r],[x+r,y],[x,y+r]]) {
+        for (const r of [9,8,7,6]) for (const [a,b] of [[x-r,y],[x,y-r],[x+r,y],[x,y+r]]) {
           const p=a+b*size;
           if (a>=0 && b>=0 && a<size && b<size && board.fog[p]==='2' &&
               !board.walls.includes(p) && !board.bridges.includes(p) &&

@@ -256,3 +256,59 @@ def test_saved_tariff_and_refunds():
     for kind in ("armor", "power", "lab", "academy", "heavy", "hq"):
         assert t.prices[kind].crystal > old.teams[0].prices[kind].crystal
     assert t.prices["worker"].wood == t.prices["worker"].crystal == 0
+
+
+@pytest.mark.parametrize("kind, prerequisite, tech, resource, amount", [
+    ("goldmine", "goldcraft", "goldshafts", "gold", 1),
+    ("crystalmine", "gemcraft", "gemshafts", "crystal", 2),
+    ("sawmill", None, "sawing", "wood", 4),
+])
+def test_new_worksites(tmp_path, kind, prerequisite, tech, resource, amount):
+    g = match()
+    h = g.board.homes[0]
+    worker, other = units(g, "worker")[:2]
+    yard = build(g, worker, "yard", h - 3)
+    site = h - 2*g.geo.size
+    if prerequisite:
+        before = wallet(g.teams[0])
+        assert not command(g, yard, "research", product=tech)[0]
+        assert before == wallet(g.teams[0])
+        study(g, yard, prerequisite)
+    assert not command(g, worker, "build", product=kind, pos=site)[0]
+    study(g, yard, tech)
+    forest = g.board.forest
+    if kind == "sawmill":
+        g.spawn("wood", -1, site+1, stock=35)
+        before = wallet(g.teams[0])
+        assert "густого леса" in command(g, worker, "build", product=kind, pos=site)[1]
+        assert before == wallet(g.teams[0])
+        # Seed 42: an actual grove with a free diagonal edge and an outpost.
+        site = g.geo.cell(66, 72)
+        assert g.geo.cell(67, 73) in forest
+        g.spawn("hq", 0, site-2)
+        worker.pos = site-1
+        g.observe()
+    building = build(g, worker, kind, site)
+    assert command(g, worker, "interact", target=building.id)[0]
+    assert not command(g, other, "interact", target=building.id)[0]
+    advance(g, balance.MINE_PERIOD*g.hz-1)
+    g = roundtrip(g, tmp_path)
+    assert g.teams[0].stats[resource] == 0
+    g.step()
+    assert g.teams[0].stats[resource] == amount
+    assert command(g, g.actors[worker.id], "stop")[0]
+    advance(g, balance.MINE_PERIOD*g.hz)
+    assert g.teams[0].stats[resource] == amount and g.board.forest == forest
+
+
+def test_only_depot_ignores_district_not_occupancy_or_visibility():
+    g = match()
+    worker = units(g, "worker")[0]
+    site = g.board.homes[0] - 5
+    before = wallet(g.teams[0])
+    assert not command(g, worker, "build", product="depot", pos=g.board.homes[1])[0]
+    assert not command(g, worker, "build", product="depot", pos=worker.pos)[0]
+    assert "зоны стройки" in command(g, worker, "build", product="factory", pos=site)[1]
+    assert wallet(g.teams[0]) == before
+    build(g, worker, "depot", site)
+    assert not command(g, worker, "build", product="tower", pos=site-1)[0]

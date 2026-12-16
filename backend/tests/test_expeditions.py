@@ -203,3 +203,56 @@ def test_board_boundary_and_research(layout, edges):
         assert public_world(Game.restore(g.dump()), 0)["effects"] == [area]
         step(g, AREAS["basic"]["warning"] * g.hz)
         assert not g.effects and not silo.charge
+
+
+def test_survey_timers_are_per_station_across_saves_and_shared_vision():
+    g = sandbox("teams")
+    home, dest = g.board.homes[:2]
+    a, b = [g.spawn("station", 0, space(g, home)) for _ in range(2)]
+    first = dict(action="drone", ids=[a.id], at=list(g.geo.point(dest)))
+    second = dict(action="drone", ids=[b.id], at=list(g.geo.point(g.board.post)))
+    assert g.issue(0, "a", first)[0]
+    step(g, g.hz)
+    assert not g.issue(0, "blocked", first)[0]
+    assert g.issue(0, "b", second)[0]
+    assert g.teams[0].oil == 64 - 2 * AIR["droneCost"]
+    g = Game.restore(g.dump())
+    world = public_world(g, 0)
+    assert len(world["teams"][0]["drones"]) == 2
+    assert {u["id"]: u["available"] for u in world["entities"] if u["kind"] == "station"} == {
+        a.id: a.ready, b.id: b.ready}
+    assert b.ready == a.ready + g.hz
+    assert len(public_world(g, 2)["teams"][2]["marks"]) == 2
+    assert public_world(g, 1)["teams"][0] is None
+    for side in (0, 2):
+        assert g.eyes[side] & bit(dest) and g.eyes[side] & bit(g.board.post)
+    step(g, (AIR["survey"]-1)*g.hz)
+    assert len(g.teams[0].drones) == 1
+    assert not g.eyes[2] & bit(dest) and g.eyes[2] & bit(g.board.post)
+    step(g, a.ready - g.tick)
+    assert g.issue(0, "a2", first)[0]
+    assert not g.issue(0, "b2", second)[0]
+    step(g, g.hz)
+    assert g.issue(0, "b3", second)[0]
+
+
+def test_legacy_survey_migrates_to_original_station():
+    import json
+    g = sandbox()
+    home = g.board.homes[0]
+    a, b = [g.spawn("station", 0, space(g, home)) for _ in range(2)]
+    raw = json.loads(g.dump())
+    old = raw["teams"][0]
+    old.pop("drones")
+    old["drone"] = dict(origin=a.pos, pos=g.board.post, start=0, end=AIR["survey"]*g.hz)
+    old["air_ready"]["drone"] = (AIR["survey"] + AIR["rest"])*g.hz
+    restored = Game.restore(json.dumps(raw))
+    assert restored.teams[0].drones == [old["drone"]]
+    assert restored.actors[a.id].ready == old["air_ready"]["drone"]
+    assert restored.actors[b.id].ready == 0
+    restored.step()
+    assert restored.eyes[0] & bit(g.board.post)
+    old["drone"] = None
+    restored = Game.restore(json.dumps(raw))
+    assert not restored.teams[0].drones
+    assert restored.actors[a.id].ready == restored.actors[b.id].ready == old["air_ready"]["drone"]

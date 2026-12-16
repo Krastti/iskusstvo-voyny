@@ -260,7 +260,7 @@ class IndustryPolicy:
             if worker.get("mineId") and self.team["ore"] >= self.mem["budget"][0] + 15:
                 self.orders.append(self.command("stop", [worker]))
         busy = {self.geo.cell(*u["destination"]) for u in self.economy if u.get("destination")
-                and u["order"] in ("Ремонт", "Строительство", "В шахте")}
+                and u["order"] in ("Ремонт", "Строительство", rules.ORDERS["mine"])}
         jobs = [b for b in self.structures if b["progress"] < 1 or b["hp"] < b["maxHp"] and self.funds[2] > 4]
         if len(self.economy) >= 4 and self.team["ore"] < self.mem["budget"][0]:
             jobs.extend(b for b in self.built if b["kind"] == "mine" and b["hp"] == b["maxHp"]

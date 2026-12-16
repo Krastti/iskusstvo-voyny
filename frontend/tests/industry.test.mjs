@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { activeBases, insideZone, requiresMark, litCell } from "../src/board.ts";
+import { activeBases, byForest, insideZone, requiresMark, litCell } from "../src/board.ts";
 
 test("Industry districts grow from usable headquarters only, including annexes", () => {
   const t = {industry:true, campaign:true, buildRadius:3};
@@ -16,7 +16,8 @@ test("Industry districts grow from usable headquarters only, including annexes",
   assert.ok(insideZone(s,"mine",[10,13]));
   assert.ok(!insideZone(s,"mine",[11,13]));
   assert.ok(insideZone(s,"port",[20,20]));
-  assert.ok(!insideZone(s,"depot",[19,18]));
+  assert.ok(insideZone(s,"depot",[19,18]));
+  assert.ok(!insideZone(s,"goldmine",[19,18]));
   assert.ok(insideZone(s,"hq",[15,15]));
   t.buildRadius = 5;
   assert.ok(insideZone(s,"yard",[13,14]));
@@ -38,4 +39,13 @@ test("The late board card shares the live mark gate, but old saves and other car
   assert.ok(!litCell(s,t,[3,2]));
   s.tick++;
   assert.ok(!litCell(s,t,[1,1]));
+});
+
+test("Only a dense forest cell near the plot enables a mill, without row wrap", () => {
+  const s = {size:10, forest:[20], entities:[{kind:"wood", pos:[7,1]}]};
+  assert.ok(byForest(s,[1,3]));
+  assert.ok(byForest(s,[0,1]));
+  assert.ok(!byForest(s,[9,1]));
+  assert.ok(!byForest(s,[7,2]));
+  assert.ok(!byForest({...s,forest:undefined},[1,3]));
 });

@@ -6,7 +6,7 @@ import json
 from pydantic import ValidationError
 
 from .balance import (
-    START_WOOD, LEVELS,
+    START_WOOD, LEVELS, AIR,
     ANNEX_HP, DOCTRINES, FORTRESS_HP, NAMES, PRODUCTS,
     REGROW_SECONDS, TRUCE_SECONDS, VERSION,
 )
@@ -458,6 +458,20 @@ class Game:
         if version != "local-1":
             for team in teams:
                 team["explored"] = int(team["explored"], 16)
+        # Old slots stored a side-wide timer. In flight we know the origin;
+        # after return, preserve the residual wait on existing stations only.
+        for side, data in enumerate(teams):
+            if "drones" in data:
+                continue
+            trip = data.pop("drone", None)
+            data["drones"] = [trip] if trip else []
+            ready = data.get("air_ready", {}).get("drone", 0)
+            if trip:
+                ready = max(ready, trip["end"] + AIR["rest"] * game.hz)
+            if ready > fields["tick"]:
+                for unit in game.own(side):
+                    if unit.kind == "station" and (not trip or unit.pos == trip["origin"]):
+                        unit.ready = ready
         game.teams = [Team(**data) for data in teams]
         vars(game).update(fields)
         if not game.options.scenario and not game.result:

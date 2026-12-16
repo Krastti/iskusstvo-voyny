@@ -1,5 +1,5 @@
 // Web Audio only. Mix the public terrain near the camera, never private simulation data.
-import { flightMix, type Hum } from "./flights.ts";
+import { flightMix, surveys, type Hum } from "./flights.ts";
 import { impactSample, type Impact } from "./impact-audio.ts";
 import type { Command, Point, State } from "./types";
 
@@ -58,8 +58,9 @@ export function cues(previous: State | undefined, current: State): Sound[] {
   for (const [i, team] of (current.teams ?? []).entries()) {
     const old = previous.teams?.[i];
     if (!old || !team) continue;
-    if (team.drone && !old.drone) recent.add("survey");
-    if (old.drone && !team.drone) recent.add("return");
+    const before = surveys(old), after = surveys(team);
+    if (after.some(d => !before.some(p => p.origin===d.origin && p.start===d.start))) recent.add("survey");
+    if (before.some(d => !after.some(p => p.origin===d.origin && p.start===d.start))) recent.add("return");
     if (team.flight && !old.flight) recent.add("takeoff");
     if (old.flight && !team.flight) recent.add("land");
   }
