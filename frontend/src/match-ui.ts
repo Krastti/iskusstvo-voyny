@@ -9,8 +9,8 @@ export const sideColors = ["#84f5ce", "#ffc09d", "#8fd5ff", "#ff9eca"];
 export const generals = {
   spark: { name: "Искра", motto: "Раннее давление", color: "#ffc09d", mark: "M20 3 6 18h8L11 29l15-17h-9z", strength: "Захватывает инициативу лёгкими отрядами.", weakness: "Первый натиск может оставить базу без защиты.", reaction: "При угрозе штабу возвращает отряды на оборону." },
   bastion: { name: "Бастион", motto: "Удержание позиций", color: "#84f5ce", mark: "M6 4h20v13l-10 10L6 17zM11 10h10v7l-5 5-5-5z", strength: "Строит экономику и держит сильную оборону.", weakness: "Даёт противнику время занять карту.", reaction: "Сначала защищает базу, затем контратакует собранными силами." },
-  kite: { name: "Коршун", motto: "Разведка и обход", color: "#8fd5ff", mark: "M3 9 14 13l2-7 2 7 11-4-7 10-6 7-6-7z", strength: "Разведчиками ищет проходы и слабые места.", weakness: "Рискует потерять лёгкие отряды вдали от базы.", reaction: "Встретив заслон, меняет маршрут." },
-  forge: { name: "Кузнец", motto: "Экономика и резерв", color: "#ff9eca", mark: "M4 8h24l-5 8h-6v6h6v5H9v-5h5v-6H9z", strength: "Рано нанимает рабочих и строит склады.", weakness: "Поздно выходит в наступление.", reaction: "После потерь восполняет рабочих и заново собирает силы." },
+  kite: { name: "Коршун", motto: "Разведка и обход", color: "#8fd5ff", mark: "M3 9 14 13l2-7 2 7 11-4-7 10-6 7-6-7z", strength: "Исследует карту, вкладывается в обзор и рейсы.", weakness: "Рискует потерять лёгкие отряды вдали от базы.", reaction: "Встретив заслон, меняет маршрут." },
+  forge: { name: "Кузнец", motto: "Экономика и резерв", color: "#ff9eca", mark: "M4 8h24l-5 8h-6v6h6v5H9v-5h5v-6H9z", strength: "Рано строит склады, копит на исследования.", weakness: "Поздно выходит в наступление.", reaction: "После потерь восполняет рабочих и заново собирает силы." },
 } satisfies Record<Profile, Record<string, string>>;
 
 const profiles = Object.keys(generals) as Profile[];
@@ -57,7 +57,7 @@ export function updateRecruit(form: HTMLFormElement, watch: boolean) {
     : (four ? "256 × 256" : map.value === "frontier" ? "128 × 128" : "64 × 64") + " · " +
       (layout.value === "teams" ? "Союзники делятся обзором и побеждают вместе." : layout.value === "ffa" ? "Четыре независимые стороны." : "Две стороны.");
   if(!scenario) form.querySelector("#matchSummary")!.textContent +=
-    " Перемирие 2:00." + (map.value==="frontier" ? " Реки, леса и золото." : " Классическая карта: железо и кристаллы.");
+    " Перемирие 2:00." + (map.value==="frontier" ? " Лес, пустыня, нефть и торговый пост." : " Классическая карта: железо и кристаллы.");
   for (const card of Array.from(form.querySelectorAll<HTMLElement>("[data-general]"))) {
     const i = Number(card.dataset.general);
     card.hidden = !!scenario || (i >= 2 && !four);

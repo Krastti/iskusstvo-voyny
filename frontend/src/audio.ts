@@ -62,7 +62,7 @@ const notes: Record<Cue, Note[]> = {
 
 // A shoreline counts once irrespective of how many cells describe it.
 // Unexplored water and all non-visible trees remain silent.
-export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog">,
+export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "entities" | "fog" | "biomes">,
                             [x, y]: Point, scale: number) {
   const falloff = (d: number) => {
     const t = Math.max(0, 1 - d / 16);
@@ -79,14 +79,26 @@ export function ambienceAt(state: Pick<State, "size" | "river" | "lakes" | "enti
   }
   for (const e of state.entities) {
     if (e.kind !== "wood" || !e.hp || state.fog[e.pos[1] * state.size + e.pos[0]] !== "2") continue;
+    if (state.biomes?.[e.pos[1] * state.size + e.pos[0]] === "s") continue;
     forest += falloff(Math.hypot(e.pos[0] - x, e.pos[1] - y));
   }
   const water = falloff(Math.sqrt(distance)) * zoom;
   const trees = Math.min(1, forest / 5) * zoom;
-  return { water, trees, wind: .6 - .35 * Math.max(water, trees) };
+  // Sample explored terrain, not units or deposits. Feather across a twelve-cell strip.
+  let sand = 0;
+  if (state.biomes) {
+    for (let dy = -6; dy <= 6; dy += 2) for (let dx = -6; dx <= 6; dx += 2) {
+      const col = Math.round(x + dx), row = Math.round(y + dy);
+      if (col < 0 || col >= state.size || row < 0 || row >= state.size) continue;
+      const p = row * state.size + col;
+      if (state.biomes[p] === "s" && state.fog[p] !== "0") sand++;
+    }
+  }
+  const desert = sand / 49 * zoom * (1 - .5 * water);
+  return { water, trees, desert, wind: .6 - .35 * Math.max(water, trees) };
 }
 
-type Layer = "wind" | "trees" | "water";
+type Layer = "wind" | "trees" | "water" | "desert";
 
 class Mixer {
   settings = preferences();
@@ -94,7 +106,7 @@ class Mixer {
   private fx?: GainNode;
   private background?: GainNode;
   private layers: Partial<Record<Layer, GainNode>> = {};
-  private mix = { wind: .6, water: 0, trees: 0 };
+  private mix = { wind: .6, water: 0, trees: 0, desert: 0 };
   private previous?: State;
   private last = new Map<Cue, number>();
   private voices = 0;
@@ -113,6 +125,7 @@ class Mixer {
         this.ambience(ctx, this.background, "wind", 490, 431, 9);
         this.ambience(ctx, this.background, "trees", 2400, 7349, 13);
         this.ambience(ctx, this.background, "water", 1380, 527, 11);
+        this.ambience(ctx, this.background, "desert", 880, 2731, 17);
         this.levels();
       }
       if (this.context.state === "suspended") void this.context.resume().catch(() => {});
@@ -137,6 +150,7 @@ class Mixer {
       const t = 2 * Math.PI * i / length;
       const swell = .65 - .28 * Math.cos(t);
       const volume = kind === "wind" ? swell :
+        kind === "desert" ? .2 + .6 * Math.sin(2*t + .4*Math.cos(5*t)) ** 6 :
         kind === "trees" ? (.29 + .15 * Math.sin(17*t) + .09 * Math.cos(7*t)) * swell :
         .46 + .08 * Math.cos(t*7) + .05 * Math.sin(t*23);
       data[i] = (2 * random() - 1) * volume;
@@ -163,7 +177,7 @@ class Mixer {
     source.buffer = buffer;
     source.loop = true;
     const filter = ctx.createBiquadFilter();
-    filter.type = kind === "trees" ? "bandpass" : "lowpass";
+    filter.type = kind === "trees" || kind === "desert" ? "bandpass" : "lowpass";
     filter.frequency.value = frequency;
     gain.gain.value = this.mix[kind];
     this.layers[kind] = gain;
@@ -173,7 +187,7 @@ class Mixer {
 
   listen(state: State, center: Point, scale: number) {
     const mix = ambienceAt(state, center, scale);
-    for (const kind of ["water", "trees", "wind"] as const) {
+    for (const kind of ["water", "trees", "wind", "desert"] as const) {
       if (Math.abs(mix[kind] - this.mix[kind]) < .001 && mix[kind] !== 0) continue;
       if (mix[kind] === this.mix[kind]) continue;
       this.mix[kind] = mix[kind];

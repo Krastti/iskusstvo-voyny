@@ -1,8 +1,8 @@
-"""One authoritative rulebook. Times in game seconds, four material wallets."""
+"""One authoritative rulebook. Times in game seconds, five material wallets."""
 
 from dataclasses import dataclass
 
-VERSION = "local-3"
+VERSION = "local-4"
 SIZE = 64
 LIMIT = 30 * 60
 MAX_POP = 100
@@ -11,7 +11,24 @@ MAX_ORDERS = 12
 REFUND = 0.75
 INITIAL = (155, 55)
 SUPPLY = {"hq": 12, "house": 8, "factory": 0, "depot": 0, "lab": 0}
+NEW_BUILDINGS = ("academy", "well", "station", "airfield", "silo")
+SUPPLY.update(dict.fromkeys(NEW_BUILDINGS, 0))
+# Guaranteed starting deposits stay separate: surface oil requires exploration.
 DEPOSITS = ("ore", "crystal", "wood", "gold")
+RESOURCES = (*DEPOSITS, "oil")
+WELL_PERIOD = 8
+AIR = dict(droneCost=4, flightCost=8, seats=3, pickup=7, reveal=10,
+           survey=18, travel=8, rest=16)
+# Prices and durations are game values, not physical characteristics.
+CHARGES = {"basic": "standard", "pulse": "disrupt", "sun": "nova"}
+AREAS = {
+    "basic": dict(radius=3, warning=5, points=75, pause=0),
+    "pulse": dict(radius=5, warning=6, points=0, pause=35),
+    "sun": dict(radius=7, warning=14, points=580, pause=0),
+}
+POST_RADIUS, CAPTURE_SECONDS, EXCHANGE_SECONDS = 3, 8, 30
+# One-way offers, no profitable reverse cycles (even with depot barter).
+OFFERS = {"ore": (14, 18), "gold": (14, 7)}
 TREE_YIELDS, REGROW_SECONDS = 5, 90
 TRUCE_SECONDS = 120
 # Repeatable at a finished depot. Exchange never awards gathering points.
@@ -20,6 +37,9 @@ UNITS = ("worker", "scout", "guard", "runner", "medic", "heavy")
 BUILDINGS = tuple(SUPPLY)
 UPGRADES = ("fortify", "tools", "armor", "power", "carpentry", "carts")
 JOBS = {"hq": ("worker", "fortify", "carpentry", "carts"), "factory": UNITS[1:], "lab": UPGRADES[1:4]}
+TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt"}
+JOBS["academy"] = tuple(TECH)
+UPGRADES += tuple(TECH)
 HARVEST_SECONDS, PACK, TOOL_BONUS = 3, 7, 3
 REPAIR_HP, REPAIR_COST = 8, 1
 FORTRESS_HP = 550
@@ -44,6 +64,7 @@ class Price:
     sight: int = SIGHT
     wood: int = 0
     gold: int = 0
+    oil: int = 0
 
 
 PRODUCTS = {
@@ -63,6 +84,18 @@ PRODUCTS = {
     "house": Price("Жильё", 35, 0, 20, "+8 мест населения.", 185),
     "factory": Price("Мастерская", 75, 20, 32, "Подготовка пяти видов отрядов.", 430),
     "lab": Price("Лаборатория", 65, 30, 35, "Разблокирует инструменты, защиту и усиление.", 305),
+    "academy": Price("Исследовательский центр", 55, 20, 26, "Изучает скважины и три ступени шахты.", 325),
+    "well": Price("Скважина", 75, 20, 32, f"Добывает 1 нефть за {WELL_PERIOD} с на любой разрешённой суше.", 260),
+    "drilling": Price("Бурение", 40, 15, 24, "Открывает строительство скважины без начального запаса нефти."),
+    "station": Price("Станция дронов", 40, 12, 24, "Открывает временный обзор выбранной области.", 205),
+    "airfield": Price("Аэродром", 65, 20, 32, "Перевозит до трёх соседних отрядов через воду и лес.", 340),
+    "silo": Price("Пусковая шахта", 95, 30, 42, "Одно место для подготовки и хранения заряда.", 380),
+    "standard": Price("Обычная ракета", 45, 15, 28, "Открывает первую ступень шахты."),
+    "disrupt": Price("Подавление", 75, 35, 40, "Временно приостанавливает работу зданий."),
+    "nova": Price("Ядерная ракета", 160, 70, 90, "Открывает поздний заряд с длительным предупреждением.", gold=21),
+    "basic": Price("Обычный заряд", 22, 8, 24, "Небольшая отмеченная область.", oil=8),
+    "pulse": Price("Импульс", 30, 10, 32, "Временная остановка зданий без потери прочности.", oil=12),
+    "sun": Price("Ядерный заряд", 130, 45, 90, "Большая область, заметное предупреждение.", oil=42),
     "worker": Price(
         "Рабочий", 20, 0, 16, "Добыча, стройка и ремонт. Не участвует в столкновениях.", 35, 1, 0.6
     ),
@@ -115,7 +148,7 @@ DOCTRINES = {
     "kite": "Разведчики видят далеко, но уязвимы. Встречу заслон — сменю проход",
     "forge": "Ставлю склады и медленно наращиваю силы. После потерь восстановлю хозяйство",
 }
-MATERIALS = {"ore": "Железо", "crystal": "Кристаллы", "wood": "Древесина", "gold": "Золото"}
+MATERIALS = {"ore": "Железо", "crystal": "Кристаллы", "wood": "Древесина", "gold": "Золото", "oil": "Нефть"}
 ORDERS = {
     "move": "Движение",
     "advance": "Движение с атакой",
@@ -137,4 +170,9 @@ def rules():
         maxPop=MAX_POP,
         refund=REFUND,
         barter=BARTER,
+        tech=TECH,
+        air=AIR,
+        charges=CHARGES,
+        areas=AREAS,
+        market=dict(offers=OFFERS, radius=POST_RADIUS, capture=CAPTURE_SECONDS, wait=EXCHANGE_SECONDS),
     )

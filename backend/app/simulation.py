@@ -12,6 +12,8 @@ from .balance import (
 from .brain import Commander
 from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
+from .market import control
+from .expeditions import air_vision, update_air, update_zones
 from .model import Command, Entity, Options, Team, public_world, vision
 from .orders import Refused, execute
 from .frontier import frontier
@@ -41,6 +43,8 @@ class Game:
         self.events = []
         n = len(self.board.homes)
         self.alliances = [0, 1, 0, 1] if self.options.layout == "teams" else list(range(n))
+        self.effects = []
+        self.market = dict(owner=None, claim=None, held=0, ready=[0] * n)
         self.eliminated = []
         self.serial = [0] * n
         self.log = []
@@ -158,6 +162,7 @@ class Game:
 
     def observe(self):
         self.eyes = vision(self.actors.values(), self.geo, self.alliances)
+        air_vision(self)
         for s, team in enumerate(self.teams):
             team.explored |= self.eyes[s]
             alliance = self.alliances[s]
@@ -240,6 +245,12 @@ class Game:
                 orders, memory, goal, reason, label = choices[s]
                 team.memory = memory
                 statuses = [self.issue(s, f"ai:{self.tick}:{i}", data) for i, data in enumerate(orders)]
+                for order, (ok, _) in zip(orders, statuses):
+                    if not ok:
+                        continue
+                    key = order["action"] + ":" + order.get("product", "")
+                    if why := memory.get("intent", {}).get(key):
+                        self.notice(s, f"{NAMES[team.profile]} · Utility AI · {why}")
                 if team.goal != goal:
                     previous = team.goal or "Старт"
                     if statuses and not statuses[0][0]:
@@ -257,9 +268,12 @@ class Game:
         if self.saplings:
             regrow(self)
         produce(self)
+        update_air(self)
         engaged, effects = contacts(self)
+        update_zones(self, effects)
         movement(self, engaged)
         resolve_contacts(self, effects)
+        control(self)
         self.tick += 1
         if self.tick == self.truce_until:
             self.notice(-1, "Перемирие закончилось. Атака доступна")
@@ -275,6 +289,9 @@ class Game:
                 if s in bases or s in self.eliminated:
                     continue
                 self.eliminated.append(s)
+                team.drone = team.flight = None
+                if self.market["owner"] == s:
+                    self.market["owner"] = None
                 for obj in self.own(s):
                     self.remove(obj)
                 team.goal, team.reason = "Выбыл", "Потерян последний штаб"
@@ -331,7 +348,7 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", VERSION):
+        if version not in ("local-1", "local-2", "local-3", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None
@@ -350,6 +367,7 @@ class Game:
         for team in teams:
             team["stats"].setdefault("wood", 0)
             team["stats"].setdefault("gold", 0)
+            team["stats"].setdefault("oil", 0)
         if version != "local-1":
             for team in teams:
                 team["explored"] = int(team["explored"], 16)

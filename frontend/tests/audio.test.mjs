@@ -55,8 +55,17 @@ test("No unexplored water or sound from an unseen forest", () => {
   const near = ambienceAt(coast, [6, 10], 7);
   assert.ok(near.trees > 0 && near.water > 0);
   const hidden = ambienceAt({ ...coast, fog: "0".repeat(1024) }, [6, 10], 7);
-  assert.deepEqual(hidden, { water: 0, trees: 0, wind: .6 });
+  assert.deepEqual(hidden, { water: 0, trees: 0, desert: 0, wind: .6 });
   const known = ambienceAt({ ...coast, fog: "1".repeat(1024) }, [6, 10], 7);
   assert.equal(known.trees, 0);
   assert.equal(known.water, near.water);
+});
+
+test("Cacti never chirp; dry gusts follow explored sand and blend with water", () => {
+  const dunes = { ...coast, biomes: "s".repeat(1024) };
+  const atBank = ambienceAt(dunes, [10, 10], 8);
+  assert.equal(atBank.trees, 0);
+  assert.ok(atBank.water > 0 && atBank.desert > 0);
+  assert.ok(atBank.desert < ambienceAt(dunes, [25, 8], 8).desert);
+  assert.equal(ambienceAt({ ...dunes, fog: "0".repeat(1024) }, [10,10], 8).desert, 0);
 });

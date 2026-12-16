@@ -13,6 +13,23 @@ const art: Record<Kind, Part[]> = {
   house: [[0,.07,0,.76,.14,.66,2],[0,.26,0,.61,.29,.49],[0,.45,0,.74,.18,.59,1,2,Math.PI/4],[0,.23,.26,.17,.14,.03,2]],
   factory: [[0,.10,0,.89,.17,.84,2],[0,.33,-.12,.73,.41,.52],[0,.33,.16,.50,.31,.22,2],[0,.16,.37,.45,.10,.27,1],[-.25,.64,-.25,.15,.28,.14,2],[-.25,.79,-.25,.15,.06,.14,1],[.22,.55,-.24,.21,.08,.2,1]],
   lab: [[0,.09,0,.79,.18,.75,2],[0,.32,0,.62,.31,.63],[0,.58,0,.50,.38,.50,1,1],[0,.53,0,.54,.10,.54,4,1],[-.28,.32,.20,.11,.26,.11,2],[.28,.32,.20,.11,.26,.11,2]],
+  academy: [[0,.08,0,.98,.15,.96,2],[0,.35,-.10,.83,.44,.60],[0,.19,.25,.83,.10,.41,1],
+    ...[-.31,-.1,.1,.31].map((x):Part=>[x,.42,.29,.09,.43,.09,1]),
+    [0,.67,0,.95,.12,.87,2],[0,.77,0,.86,.10,.74,1],[0,.86,0,.64,.08,.53],[0,.97,0,.25,.22,.25,4,1]],
+  well: [[0,.09,0,.86,.17,.81,2],[-.21,.34,0,.25,.45,.52],[.19,.25,0,.34,.31,.32,21],
+    [.19,.4,0,.37,.11,.34,22],[-.23,.77,0,.13,.50,.13,2],[-.2,.98,0,.70,.14,.15,3],
+    [.1,.79,0,.05,.33,.06,1],[.1,.64,0,.16,.12,.15]],
+  station: [[0,.14,0,.72,.28,.66,2],[0,.39,0,.58,.22,.56],[0,.66,0,.13,.47,.13,1],
+    [0,.85,0,.52,.08,.48,2],[0,.96,0,.24,.14,.22],[.2,.98,0,.12,.07,.07,22],[-.2,.98,0,.12,.07,.07,22],
+    [0,1.08,0,.79,.035,.075,1],[0,1.08,0,.075,.035,.79,1]],
+  airfield: [[0,.07,0,.99,.14,.99,2],[0,.15,0,.89,.06,.89],[-.18,.19,0,.09,.03,.59,1],
+    [.18,.19,0,.09,.03,.59,1],[0,.19,0,.35,.03,.085,1],[-.40,.41,-.35,.17,.59,.22,2],
+    [-.4,.74,-.35,.26,.17,.29,22],[-.4,.86,-.35,.29,.07,.31,1]],
+  silo: [[0,.09,0,.95,.18,.90,2],[0,.29,0,.81,.24,.78],[0,.5,0,.74,.18,.70,2],
+    [0,.66,0,.54,.16,.51,1],[0,.78,0,.35,.09,.32,3],[0,.41,.38,.32,.23,.06,21]],
+  oil: [[0,.055,0,.93,.1,.90,10],[.02,.12,-.03,.82,.055,.73,21],[.07,.15,.01,.55,.026,.55,2],
+    [.12,.18,.05,.40,.03,.21,21],[-.13,.205,-.13,.25,.035,.08,22],[-.22,.39,.2,.16,.40,.17,21],
+    [-.22,.62,.2,.09,.09,.09,22]],
   worker: [[0,.20,0,.33,.23,.29],[-.16,.075,0,.13,.14,.30,2],[.16,.075,0,.13,.14,.30,2],
            [0,.34,-.03,.185,.135,.18,1],[0,.255,.18,.23,.22,.11,3],[0,.32,.249,.090,.035,.02,2],
            [.235,.19,-.04,.05,.22,.058,3],[.23,.29,-.10,.12,.046,.16,3]],
@@ -36,15 +53,20 @@ const art: Record<Kind, Part[]> = {
 };
 const broadleaf:Part[] = [[0,.25,0,.19,.50,.19,9],[0,.45,0,.68,.27,.66,17],
     [-.15,.66,.07,.63,.36,.64,18],[.16,.65,-.08,.55,.45,.52,19],[.03,.86,.06,.56,.25,.53,20]];
+const cactus:Part[] = [[0,.45,0,.19,.89,.21,23],[0,.92,0,.14,.09,.16,24],
+  [-.17,.37,0,.34,.14,.13,23],[-.32,.52,0,.14,.39,.14,24],[.14,.55,.02,.28,.15,.15,23],
+  [.26,.63,.02,.13,.29,.13,24],[-.32,.75,0,.1,.08,.1,25]];
+const distantCactus:Part[] = [[0,.44,0,.22,.89,.22,23],[0,.47,0,.65,.19,.16,24]];
 const farNodes:Record<Resource,Part[]> = {
+  oil: [[0,.12,0,.90,.2,.85,21],[.06,.24,.10,.46,.05,.14,22]],
   ore: [[0,.19,0,.89,.38,.84,5],[.05,.43,0,.57,.13,.49,7]],
   gold: [[0,.12,0,.87,.24,.8,9],[0,.35,0,.62,.34,.57,11]],
   crystal: [[0,.28,0,.62,.58,.62,4,0,.44]],
   wood: [[0,.36,0,.76,.64,.76,14],[0,.86,0,.44,.41,.44,16]],
 };
-const buildings = new Set<Kind>(["hq","house","depot","lab","factory"]);
-const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold";
-const cargoPaint = {ore:7,crystal:4,wood:18,gold:11};
+const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo"]);
+const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil";
+const cargoPaint = {ore:7,crystal:4,wood:18,gold:11,oil:22};
 const limit = (v:number,lo:number,hi:number) => lo>hi ? (lo+hi)/2 : Math.max(lo,Math.min(hi,v));
 const hash = (i:number) => ((Math.imul(i ^ 0x78a54aa3,1597334677) >>> 9) % 4096) / 4096;
 const palettes = [[0x26ccb1,0xc0fff0],[0xf47d42,0xffddb4],[0x539dff,0xd9edff],[0xe564b7,0xffd5ec]];
@@ -52,7 +74,8 @@ const SQ2=Math.sqrt(2), SQ6=Math.sqrt(6);
 const START_SCALE=7.8;
 const rockPalette = [0x829694,0x566663,0x364b48,0xffce62,0xc0a1ff,
   0x607a8d,0x7796a7,0xd3f5ff,0x945fc4,0x765034,0x9b6b3f,0xffbf22,0xfff1a9,
-  0x173f36,0x22624b,0x338455,0x68ad60,0x375837,0x699e40,0x537c34,0xa0bf50];
+  0x173f36,0x22624b,0x338455,0x68ad60,0x375837,0x699e40,0x537c34,0xa0bf50,
+  0x141627,0x68e9ff,0x23795c,0x68ad69,0xf57876];
 
 type Track = { e: Entity; from:Point; start:number; duration:number; at:Point; yaw:number; first:number[]; indicator:number[]; };
 export class Battlefield {
@@ -67,6 +90,8 @@ export class Battlefield {
   private size=64;
   private homes:Point[]=[];
   private seed=0;
+  private state?:State;
+  private biomes="";
   private width=1;
   private height=1;
   private match="";
@@ -239,6 +264,7 @@ export class Battlefield {
   }
   private watershed(s:State) {
     const n=s.size;
+    this.biomes=s.biomes;
     this.wet=new Uint8Array(n*n);
     this.shore=new Uint8Array(n*n);
     for(const i of s.river) this.wet[i]=1;
@@ -287,8 +313,9 @@ export class Battlefield {
         if(v==="0") t.setHex(0x172b3b).multiplyScalar(.92+roll*.13);
         else {
           const {biome,track,court,plazaEdge,axial}=this.terrain(x,z);
-          t.setHex(this.walls.has(i) ? 0x746e60 : 0x4f7865);
-          t.lerp(f.setHex(0x91a36c),limit(.31+biome*.125+roll*.14,0,1));
+          const sand = this.biomes[i]==="s", edge = this.biomes[i]==="e";
+          t.setHex(sand ? 0xc98d52 : edge ? 0x93904e : this.walls.has(i) ? 0x746e60 : 0x416954);
+          t.lerp(f.setHex(sand ? 0xf3cb84 : edge ? 0xc5ac69 : 0x86a659),limit(.31+biome*.125+roll*.14,0,1));
           if(track||court) t.lerp(f.setHex(0xb7aa86),court?.55:.35);
           if(court && (x+z)%2===0) t.multiplyScalar(1.11);
           if(axial && (court || plazaEdge)) t.lerp(f.setHex(0xc5c4a4),.25);
@@ -327,6 +354,7 @@ export class Battlefield {
         if(Math.abs(dx-dz)>edgeX||Math.abs(dx+dz)>edgeY)continue;
         const i=z*n+x,v=this.fog[i];
         if(!v || v==="0")continue;
+        const desert=this.biomes[i]==="s";
         const roll=hash(i+1+this.seed), dim=v==="1"?.49:1;
         if(this.wet[i]){
           this.waterInView=true;
@@ -354,15 +382,15 @@ export class Battlefield {
         }else if(this.walls.has(i)){
           if(rocks+2>=8192)continue;
           const h=.31+.40*roll;
-          t.setHex(0x7d8170).multiplyScalar(dim);
+          t.setHex(desert?0xa05b3a:0x7d8170).multiplyScalar(dim);
           this.draw(this.rocks,rocks++,x,h*.5,z,.98,h,.98,t);
           if(this.scale<23 && roll>.34){
-            t.setHex(0xa2a28a).multiplyScalar(dim);
+            t.setHex(desert?0xcf8853:0xa2a28a).multiplyScalar(dim);
             this.draw(this.rocks,rocks++,x-.095,h+.09,z+.075,.79,.18+roll*.12,.72,t);
           }
           // No ornamental trees: every tall tree the player sees is harvestable.
           if(detailed && cover+2<4096 && roll>.65){
-            t.setHex(0xb7b5a2).multiplyScalar(dim);
+            t.setHex(desert?0xe8a967:0xb7b5a2).multiplyScalar(dim);
             this.draw(this.cover,cover++,x+.25,h+.11,z-.25,.25,.23,.24,t);
             this.draw(this.cover,cover++,x+.32,h+.18,z-.05,.17,.13,.19,t);
           }
@@ -383,6 +411,18 @@ export class Battlefield {
           if(track||court)continue;
           // Low edge tufts stay below units and leave the centre of every cell open.
           const a=hash(i*31)> .5 ? -.35:.35,b=hash(i*11)>.5?-.31:.31;
+          if(desert){
+            if(roll>.90){
+              t.setHex(roll>.97?0x99894a:0xb67946).multiplyScalar(dim);
+              this.draw(this.cover,cover++,x+a,.064,z+b,.18,.12,.16,t,.14);
+              t.setHex(0xefcb87).multiplyScalar(dim);
+              this.draw(this.cover,cover++,x+a*.54,.043,z+b,.11,.081,.11,t,.28);
+            }else if(detailed){
+              t.setHex(0xe4b879).multiplyScalar(dim);
+              this.draw(this.cover,cover++,x+a*.47,.017,z+b*.42,.36,.025,.048,t,.3);
+            }
+            continue;
+          }
           if(roll>.83 && roll<.91){
             t.setHex(0x416438).multiplyScalar(dim);
             this.draw(this.cover,cover++,x+a*.81,.095,z+b*.81,.29,.19,.27,t);
@@ -408,6 +448,7 @@ export class Battlefield {
   update(s:State):void {
     const now=performance.now();
     const changed=this.match!==s.match;
+    this.state=s;
     this.paused=s.paused;
     if(changed){
       this.match=s.match; this.tracks.clear(); this.selected.clear(); this.markAt=null;
@@ -478,9 +519,12 @@ export class Battlefield {
       const yaw=node||base?0:t.yaw;
       const cs=Math.cos(yaw), sn=Math.sin(yaw);
       const roll = hash(e.id*57+this.seed);
-      const built=base ? .22+.78*e.progress : e.kind==="wood" ? .79+roll*.29 :
+      const built=base ? .22+.78*e.progress : e.kind==="wood" ? (this.biomes[z*this.size+x]==="f" ? .91+roll*.49 : .79+roll*.29) :
         node ? (e.hp ? .68+.32*e.hp/e.maxHp:.14) : 1;
-      const parts = isNode(e.kind) && distant ? farNodes[e.kind]
+      const isCactus=e.kind==="wood" && this.biomes[z*this.size+x]==="s";
+      const spread=e.kind==="wood" && !isCactus ? 1.11 : 1;
+      const parts = isCactus ? distant ? distantCactus : cactus
+        : isNode(e.kind) && distant ? farNodes[e.kind]
         : e.kind==="wood" && roll>.66 ? broadleaf : art[e.kind];
       const dim = node && this.fog[z*this.size+x]==="1";
       parts.forEach(([a,y,b,w,h,d,p=0,shape=0,angle=0],pi)=>{
@@ -488,12 +532,13 @@ export class Battlefield {
         if(t.first[pi]<0)return;
         const hue = this.paint(t,p);
         this.draw(this.pieces[shape],t.first[pi],x+a*cs+b*sn+tx,y*built+bob,z+b*cs-a*sn+tz,
-          w,h*built,d,dim?this.c.setHex(hue).multiplyScalar(.44):hue,yaw+angle);
+          w*spread,h*built,d*spread,dim?this.c.setHex(hue).multiplyScalar(.44):hue,yaw+angle);
       });
       const selected=this.selected.has(e.id), faction=e.side>=0;
       if(alloc) { t.indicator=[]; t.indicator[0]=this.padUsed<4096?this.padUsed++:-1; }
-      const pad=(selected?1:base?.93:.67)*(this.software?.87:1);
-      if(t.indicator[0]>=0) this.draw(this.pads,t.indicator[0],x,.009,z,pad,.012,pad,selected?0xeaffd1:this.shadowColor);
+      const forest=e.kind==="wood" && !isCactus;
+      const pad=(selected?1:base?.93:forest?.96:isCactus?.45:.67)*(this.software?.87:1);
+      if(t.indicator[0]>=0) this.draw(this.pads,t.indicator[0],x+(forest&&!selected?.13:0),.009,z,pad,.012,pad,selected?0xeaffd1:isCactus?0x98603d:this.shadowColor);
       let it=1;
       const indicator=(a:number,y:number,b:number,w:number,h:number,d:number,col:number,rot=0)=>{
         if(alloc) t.indicator[it]=this.indicUsed<12288?this.indicUsed++:-1;
@@ -529,14 +574,73 @@ export class Battlefield {
         const color=working&&Math.sin(phase)>.15 ? 0xf2ce82:0x9e8d63;
         for(const a of [-.42,.42]) for(const b of [-.40,.40]) indicator(x+a,.27,z+b,.06,.54,.06,color);
       }
+      if(e.offline) for(const sign of [-1,1]) indicator(x,.99,z,.76,.05,.085,0xff7663,sign*Math.PI/4);
+      if(e.charge) indicator(x,.91,z,.23,.13,.23,0xffbf22);
       if(e.cargo) indicator(x+.19,.28+bob,z+.12,.14,.14,.14,rockPalette[cargoPaint[e.cargo.kind]]);
     }
+    if(alloc && this.state) this.landmarks(this.state);
     if(wrote) {
       this.pieces.forEach((m,i)=>this.upload(m,this.used[i]));
       this.upload(this.pads,this.padUsed);this.upload(this.indicators,this.indicUsed);
       this.dirty=true;
     }
     this.animated=active;
+  }
+  // Small public overlays share the existing indicator batch, even in spectator mode.
+  private landmarks(s:State):void {
+    const x=(p:number)=>p%s.size, z=(p:number)=>Math.floor(p/s.size);
+    const block=(a:number,h:number,b:number,w:number,v:number,d:number,col:number,rot=0)=>{
+      if(this.indicUsed<12288) this.draw(this.indicators,this.indicUsed++,a,h,b,w,v,d,col,rot);
+    };
+    const circle=(p:number,r:number,col:number)=>{
+      const count=Math.ceil(8*r);
+      for(let j=0;j<count;j++){
+        const yaw=2*Math.PI*j/count;
+        block(x(p)+Math.sin(yaw)*r,.14,z(p)+Math.cos(yaw)*r,.49,.055,.095,col,yaw);
+      }
+    };
+    const post=s.post;
+    if(post){
+      const a=x(post.pos), b=z(post.pos);
+      const flag=post.contested ? 0xff825d : post.owner==null ? 0xffdb70 : palettes[post.owner][0];
+      circle(post.pos,post.radius,flag);
+      // A walk-through striped market awning. The open centre remains passable.
+      for(const i of [-1,1]) for(const j of [-1,1])
+        block(a+i*.60,.55,b+j*.54,.09,1.10,.09,0x885034);
+      for(let i=-3;i<=3;i++){
+        const stripe=i%2 ? 0xd35438:0xffe6b2;
+        block(a+i*.24,1.13,b,.24,.2,1.54,stripe);
+        block(a+i*.24,1.30,b,.24,.17,.95,stripe);
+        block(a+i*.24,1.44,b,.24,.13,.45,stripe);
+      }
+      block(a,1.87,b,.057,.84,.057,0x573527);
+      block(a+.25,2.1,b,.51,.28,.055,flag);
+      for(const k of [-1,1]) {
+        block(a+k*.82,.23,b+.63,.31,.39,.38,0x9d6136);
+        block(a+k*.82,.46,b+.63,.32,.09,.39,0xffc168);
+      }
+    }
+    for(const zone of s.effects) circle(zone.pos,zone.radius,0xff654e);
+    s.teams.forEach((team,side)=>{
+      const color=palettes[side][0];
+      if(team?.drone){
+        const p=team.drone.pos;
+        block(x(p),1.69,z(p),.45,.21,.38,color);
+        for(const sign of [-1,1]) block(x(p)+sign*.32,1.81,z(p),.40,.048,.12,0xeaffd1);
+        block(x(p),.055,z(p),.34,.04,.32,0x283134);
+      }
+      const trip=team?.flight;
+      if(trip){
+        const f=limit((s.tick-trip.start)/(trip.end-trip.start),0,1);
+        const t=trip.returning ? 1-f : f;
+        const a=x(trip.origin)*(1-t)+x(trip.pos)*t, b=z(trip.origin)*(1-t)+z(trip.pos)*t;
+        block(a,1.68,b,.54,.38,.88,color);
+        block(a,1.74,b+.4,.49,.25,.24,0x2d4556);
+        block(a,1.79,b-.69,.13,.14,.60,color);
+        block(a,2,b,1.6,.046,.09,0xeaffd1,s.tick*.57);
+        block(a,.055,b,.54,.04,.88,0x283134);
+      }
+    });
   }
   select(ids:number[]):void {
     const s=new Set(ids);

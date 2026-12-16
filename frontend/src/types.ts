@@ -1,10 +1,11 @@
 // Wire protocol for /api/ws. Coordinates are integer cell centres, north = y↓0.
 export type Point = [number, number];
-export type Resource = "ore" | "crystal" | "wood" | "gold";
+export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy";
-export type Building = "hq" | "depot" | "house" | "factory" | "lab";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry";
-export type Product = Unit | Building | Upgrade;
+export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova";
+export type Charge = "basic" | "pulse" | "sun";
+export type Product = Unit | Building | Upgrade | Charge;
 export type Kind = Unit | Building | Resource;
 export type MapName = "valley" | "islands" | "ridge" | "frontier";
 export type Profile = "spark" | "bastion" | "kite" | "forge";
@@ -22,7 +23,13 @@ export type Order =
   | "research"
   | "cancel"
   | "rally"
-  | "trade";
+  | "trade"
+  | "exchange"
+  | "drone"
+  | "transport"
+  | "recall"
+  | "prepare"
+  | "activate";
 export interface Options {
   map: MapName;
   seed: number; // 0..2147483647
@@ -39,7 +46,7 @@ export interface Command {
   ids: number[];
   at?: Point; // move, advance, patrol, rally, build
   target?: number; // interact: node, damaged/incomplete ally building, enemy
-  product?: Product | "wood" | "gold"; // build, train, research or trade
+  product?: Product | "wood" | "gold" | "ore"; // production and exchanges
   append?: boolean;
   index?: number; // cancel: queue index (default last) or unfinished building
 }
@@ -61,6 +68,7 @@ export interface Price {
   crystal: number;
   wood: number;
   gold: number;
+  oil: number;
   seconds: number;
   hp: number;
   pop: number;
@@ -72,6 +80,11 @@ export interface Rules {
   maxQueue: number;
   maxPop: number;
   barter: Record<"wood" | "gold", [number, Resource, number]>;
+  market: { radius: number; capture: number; wait: number; offers: Record<"ore" | "gold", [number, number]> };
+  air: { droneCost: number; flightCost: number; seats: number; pickup: number; reveal: number; survey: number; travel: number; rest: number };
+  tech: Partial<Record<Upgrade, Upgrade | null>>;
+  charges: Record<Charge, Upgrade>;
+  areas: Record<Charge, {radius: number; warning: number; points: number; pause: number}>;
   refund: number; // 0..1, buildings; queued products refunded in full
 }
 export interface Entity {
@@ -84,19 +97,31 @@ export interface Entity {
   progress: number; // 0..1, 1 if complete
   order: string; // Russian, "Свободен" if idle
   queue: { product: Product; progress: number }[];
+  offline?: number;
+  charge?: Charge;
   rally?: Point;
   destination?: Point;
   hit?: Point; // brief contact animation toward a visible target
   cargo?: { kind: Resource; amount: number };
   waiting?: number; // appended orders
 }
+export interface Trip {
+  origin: number;
+  pos: number;
+  start: number;
+  end: number;
+}
 export interface Team {
+  drone: Trip | null;
+  flight: (Trip & { returning: boolean; passengers: {id:number; kind:Unit}[] }) | null;
+  airReady: { drone: number; transport: number };
   name: string;
   ore: number;
   crystal: number;
   wood: number;
   gold: number;
-  income: [number, number, number, number]; // ore, crystal, wood, gold per last 60s
+  oil: number;
+  income: [number, number, number, number, number]; // ore, crystal, wood, gold, oil per last 60s
   pop: number; // including queued units
   cap: number;
   idle: number[];
@@ -108,6 +133,7 @@ export interface Team {
     crystal: number;
     wood: number;
     gold: number;
+    oil: number;
     produced: number;
     lost: number;
     buildings: number;
@@ -136,6 +162,13 @@ export interface State {
   eliminated: number[];
   generator: number;
   attempt: number;
+  biomes: string;
+  post: null | {
+    pos: number; radius:number; visible: boolean; ours: boolean;
+    owner?: number | null; claim?: number | null; held?: number;
+    contested?: boolean; staffed?: boolean; ready?: number;
+  };
+  effects: {kind: Charge; pos: number; end: number; radius: number}[];
   river: number[];
   lakes: number[];
   bridges: number[];

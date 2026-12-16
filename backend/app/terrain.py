@@ -28,6 +28,12 @@ class Terrain:
     bridges: tuple[int, ...] = ()
     crossings: tuple[int, ...] = ()
 
+    biomes: str = ""
+    post: int | None = None
+
+    def cactus(self, p):
+        return bool(self.biomes) and self.biomes[p] == "s"
+
     def snapshot(self):
         return dict(vars(self), walls=sorted(self.walls))
 

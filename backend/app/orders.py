@@ -2,10 +2,16 @@
 
 from .balance import (
     BARTER,
+    CHARGES,
+    EXCHANGE_SECONDS,
+    OFFERS,
+    POST_RADIUS,
     BUILDINGS,
-    DEPOSITS,
+    RESOURCES,
     JOBS,
     MATERIALS,
+    NEW_BUILDINGS,
+    TECH,
     MAX_ORDERS,
     MAX_QUEUE,
     PRODUCTS,
@@ -14,6 +20,8 @@ from .balance import (
     UPGRADES,
 )
 from .model import Command
+from .market import plaza
+from .expeditions import fly, return_home, start_zone
 from .grid import bit
 
 
@@ -27,10 +35,10 @@ def require(ok, message):
 
 
 def spend(team, price):
-    missing = [f"{MATERIALS[k]}: {getattr(price, k)}" for k in DEPOSITS
+    missing = [f"{MATERIALS[k]}: {getattr(price, k)}" for k in RESOURCES
                if getattr(team, k) < getattr(price, k)]
     require(not missing, "Нужно: " + ", ".join(missing))
-    for k in DEPOSITS:
+    for k in RESOURCES:
         setattr(team, k, getattr(team, k) - getattr(price, k))
 
 
@@ -47,7 +55,7 @@ def cancel(game, side, building, index):
         require(items and (index is None or index < len(items)), "В очереди нет такого заказа")
         kind, factor = items.pop(index if index is not None else -1)["product"], 1
     refunds = []
-    for k in DEPOSITS:
+    for k in RESOURCES:
         count = int(getattr(PRODUCTS[kind], k) * factor)
         if count:
             setattr(team, k, getattr(team, k) + count)
@@ -84,6 +92,47 @@ def execute(game, side: int, cmd: Command):
     dest = game.geo.cell(*cmd.at) if cmd.at else None
     own = game.own(side)
 
+    if action not in ("cancel", "exchange", "recall"):
+        require(not any(u.offline > game.tick for u in group), "Здание временно отключено")
+    if action in ("drone", "transport", "recall", "prepare", "activate"):
+        require(game.board.version >= 3, "Нужен Рубеж с биомами")
+        if action == "recall":
+            require(team.flight and not team.flight["returning"], "Нет рейса для отзыва")
+            return_home(game, side)
+            return "Пассажиры возвращаются"
+        require(not obj.remaining, "Здание ещё строится")
+        if action in ("drone", "transport"):
+            return fly(game, side, group, action, dest, require)
+        require(len(group) == 1 and obj.kind == "silo", "Выберите пусковую шахту")
+        if action == "prepare":
+            require(product in CHARGES and CHARGES[product] in team.upgrades, "Сначала изучите эту ступень")
+            require(not obj.charge and not obj.queue, "В шахте уже есть заряд")
+            price = PRODUCTS[product]
+            spend(team, price)
+            obj.queue.append(dict(product=product, remaining=price.seconds * game.hz))
+            return price.label + ": начата подготовка"
+        require(not game.truce, "До 2:00 действует перемирие")
+        require(obj.charge in CHARGES, "Сначала подготовьте заряд")
+        require(game.eyes[side] & bit(dest), "Сначала разведайте область")
+        start_zone(game, side, dest, obj.charge)
+        obj.charge = None
+        return "Область отмечена"
+    if action == "exchange":
+        square = plaza(game, side)
+        require(square and product in OFFERS, "Нет такого обмена на посту")
+        require(not game.truce, "До 2:00 торговый пост закрыт")
+        require(square["ours"], "Сначала займите торговый пост")
+        require(square["visible"] and not square["contested"], "Удерживайте пост без соперников")
+        require(square["staffed"], "Для обмена нужен отряд в зоне")
+        require(game.tick >= square["ready"], "Подождите до следующей сделки")
+        cost, count = OFFERS[product]
+        require(team.wood >= cost, f"Нужно древесины: {cost}")
+        team.wood -= cost
+        setattr(team, product, getattr(team, product) + count)
+        game.market["ready"][side] = game.tick + EXCHANGE_SECONDS * game.hz
+        message = f"Пост: −{cost} древесины, +{count} ({MATERIALS[product]})"
+        game.notice(side, message, game.board.post)
+        return message
     if action == "trade":
         require(len(group) == 1 and obj.kind == "depot" and not obj.remaining, "Нужен готовый склад")
         require(product in BARTER and game.board.version >= 2, "Нет такого обмена")
@@ -111,6 +160,10 @@ def execute(game, side: int, cmd: Command):
         require(product in JOBS.get(obj.kind, ()), "Нужен другой тип здания")
         if product in ("carpentry", "carts"):
             require(game.board.version >= 2, "Улучшение доступно на новом Рубеже")
+        if product in TECH:
+            require(game.board.version >= 3, "Нужен Рубеж с биомами")
+            need = TECH[product]
+            require(not need or need in team.upgrades, "Сначала завершите предыдущее исследование")
         price = PRODUCTS[product]
         if action == "research":
             require(product in UPGRADES, "Выберите улучшение")
@@ -132,7 +185,14 @@ def execute(game, side: int, cmd: Command):
         require(all(len(u.pending) < MAX_ORDERS for u in group), "Очередь приказов заполнена")
     if action == "build":
         require(product in BUILDINGS and all(u.kind == "worker" for u in group), "Нужны рабочие")
+        if product in NEW_BUILDINGS:
+            require(game.board.version >= 3, "Новые здания доступны на Рубеже с биомами")
+            if product == "well":
+                require("drilling" in team.upgrades, "Изучите бурение в исследовательском центре")
         require(game.eyes[side] & bit(dest), "Сначала разведайте место стройки")
+        if game.board.post is not None:
+            require(game.geo.square_distance(dest, game.board.post) > POST_RADIUS ** 2,
+                    "Оставьте торговую площадь свободной")
         require(dest not in game.board.bridges, "Нельзя строить на переправе")
         require(dest not in game.board.walls, "Нельзя строить на воде или скалах")
         require(
@@ -180,7 +240,7 @@ def execute(game, side: int, cmd: Command):
             job = "focus"
         else:
             require(all(u.kind == "worker" for u in group), "Выберите рабочих")
-            if target.kind in DEPOSITS:
+            if target.kind in RESOURCES:
                 require(target.hp > 0, "Источник истощён")
                 job = "gather"
             elif target.kind in ("hq", "depot") and not target.remaining and all(u.cargo for u in group):

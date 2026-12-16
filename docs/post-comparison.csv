@@ -1,0 +1,13 @@
+layout,seed,post,first_change_s,changes,median_gap_s,captures,deals,duration_s,winner,rejections,tech,oil_orders
+duel,42,0,17,33,20,0,0,589.7,1,0,carts+carpentry+fortify+tools+drilling+armor/fortify+carts+carpentry+tools+drilling+standard+power+armor,5/5
+duel,42,1,17,55,20,3,4,889.4,0,0,carts+carpentry+tools+drilling+armor+power/fortify+carts+carpentry+tools+drilling+standard+power+armor,14/8
+duel,91,0,17,37,20,0,0,740.6,0,0,carts+carpentry+fortify+tools+drilling+power+armor/fortify+carts+carpentry+tools+drilling+power+standard,10/2
+duel,91,1,17,57,25,1,1,1116.7,1,0,carts+carpentry+tools+drilling+power+fortify/fortify+carts+carpentry+tools+drilling+power+standard+disrupt+armor+nova,14/9
+teams,42,0,17,83,23,0,0,1028.2,1,0,carts+carpentry+fortify+tools+drilling+power/fortify+carts+carpentry+tools+drilling+power+standard+armor+disrupt/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+fortify+power+armor,5/5/0/0
+teams,42,1,17,61,27,2,1,926.2,1,0,carts+carpentry+tools+drilling+fortify+power/fortify+carts+carpentry+tools+drilling+standard+armor+power+disrupt/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+power+armor+fortify,7/8/0/0
+teams,91,0,17,191,20,0,0,1800.0,1,0,carts+carpentry+fortify+drilling+tools+armor/fortify+carts+carpentry+drilling+tools+standard+armor+power+disrupt+nova/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+fortify+power+armor,38/18/0/0
+teams,91,1,17,109,18,5,7,1231.8,0,0,carts+carpentry+fortify+drilling+tools+power+armor/fortify+carts+carpentry+drilling+tools+standard+armor+disrupt/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+fortify+power+armor,33/4/0/0
+ffa,42,0,17,188,10.5,0,0,1474.2,2,0,carts+carpentry+fortify+tools+drilling+armor+power/fortify+carts+carpentry+tools+drilling+standard+power+disrupt+armor+nova/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+power+armor,19/11/0/0
+ffa,42,1,17,148,20.0,2,0,1571.8,1,0,carts+carpentry+drilling+tools+fortify+power+armor/fortify+carts+carpentry+tools+drilling+standard+power+disrupt+armor/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+power+armor+fortify,15/18/0/0
+ffa,91,0,17,159,14,0,0,1800.0,2,0,carts+carpentry+fortify+tools+drilling+power+armor/fortify+carts+carpentry+tools+drilling+power+standard+armor+disrupt+nova/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+power+armor+fortify,19/12/0/0
+ffa,91,1,17,107,20,3,1,1464.4,1,0,carts+carpentry+tools+drilling+fortify/fortify+carts+carpentry+tools+drilling+power+standard+armor+disrupt+nova/fortify+carts+carpentry+tools+power+armor/carts+carpentry+tools+power+armor+fortify,7/23/0/0

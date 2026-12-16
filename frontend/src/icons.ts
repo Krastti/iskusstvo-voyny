@@ -4,6 +4,16 @@ const paths: Record<string, string> = {
   crystal: "M12 2 21 9 12 22 3 9z M3 9h18 M12 2 8 9l4 13 4-13z",
   wood: "M12 2 5 11h3l-5 6h18l-5-6h3z M12 17v5 M9 22h6",
   gold: "M20 9a8 5 0 1 1-16 0 8 5 0 1 1 16 0v6a8 5 0 0 1-16 0V9 M10 9h4 M8 14v5 M16 14v5",
+  oil: "M12 2C10 6 5 10 5 15a7 7 0 0 0 14 0C19 10 14 6 12 2Z M9 15q0 3 3 3",
+  post: "M3 9 6 3h12l3 6q0 5-6 2-3 3-6 0-6 3-6-2Z M5 13v8h14v-8 M10 21v-6h4v6",
+  academy: "M2 9 12 3l10 6H2z M5 11v7 M10 11v7 M14 11v7 M19 11v7 M2 21h20",
+  well: "M4 21h16 M6 21 11 4h2l5 17 M4 10h16 M8 14l8 5 M16 14l-8 5",
+  station: "M4 10h16 M8 7H2 M22 7h-6 M5 10V7 M19 10V7 M9 10v5h6v-5 M9 13l-4 5 M15 13l4 5",
+  airfield: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 8v8 M15 8v8 M9 12h6",
+  silo: "M4 20V10a8 8 0 0 1 16 0v10H4Z M4 11h16 M8 16h8",
+  pulse: "M2 12h5l3-7 4 14 3-7h5",
+  basic: "M3 12 12 3l9 9-9 9z M9 12h6",
+  sun: "M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0 M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M19 5l-2 2 M5 19l2-2 M19 19l-2-2",
   people: "M14 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M3 21v-2a7 6 0 0 1 14 0v2 M17 4q6 3 0 6 M19 14q3 1 3 6",
   worker: "M4 10a8 8 0 0 1 16 0 M2 11h20 M10 7V2h4v5 M6 14a6 6 0 0 0 12 0 M3 22l4-3 M21 22l-4-3",
   home: "M3 10 12 3l9 7 M5 10v11h14V10 M10 21v-7h4v7",
@@ -35,6 +45,12 @@ const paths: Record<string, string> = {
 };
 paths.guard = paths.armor = paths.hold;
 paths.tools = paths.carpentry;
+paths.drilling = paths.well;
+paths.drone = paths.station;
+paths.transport = paths.airfield;
+paths.standard = paths.basic;
+paths.disrupt = paths.pulse;
+paths.nova = paths.sun;
 paths.trade = paths.patrol;
 
 export function icon(name: string, size = 17): string {
