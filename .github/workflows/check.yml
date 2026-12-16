@@ -76,6 +76,42 @@ jobs:
           docker compose -f compose.lan.yaml config --quiet
           docker compose -f compose.lan.yaml up -d --wait --no-build --pull never
           uv run --project backend --locked python scripts/check-lan-ws.py
+      - name: Exercise Windows launcher with a simulated Radmin adapter
+        shell: pwsh
+        env:
+          RTS_NO_BROWSER: '1'
+        run: |
+          function Get-NetAdapter {
+            [pscustomobject]@{Status="Up"; ifIndex=1; InterfaceDescription="Ethernet"}
+            [pscustomobject]@{Status="Up"; ifIndex=2; InterfaceDescription="Famatech Radmin VPN Ethernet Adapter"}
+          }
+          function Get-NetIPAddress {
+            param($InterfaceIndex, $AddressFamily, $AddressState)
+            if ($InterfaceIndex -ne 2) { throw "Wrong adapter" }
+            [pscustomobject]@{IPAddress="26.12.34.56"}
+          }
+          function docker.exe {
+            if ($env:LAN_MODE -ne "radmin" -or $env:LAN_IP -ne "26.12.34.56") { throw "Wrong address" }
+            if (($args -join " ") -ne "compose -f compose.lan.yaml up --build -d --wait") { throw "Wrong command" }
+            $global:LASTEXITCODE = 0
+            $global:launched = $true
+          }
+          & ./scripts/radmin.ps1
+          if (-not $global:launched) { throw "Launch skipped" }
+      - name: Validate Radmin configuration inside the backend without publishing a VPN port
+        env:
+          LAN_MODE: radmin
+          LAN_IP: 26.12.34.56
+        run: |
+          docker compose -f compose.lan.yaml config --quiet
+          docker compose -f compose.lan.yaml run --rm --no-deps -T backend /app/.venv/bin/python - <<'PY'
+          import asyncio
+          from app.main import app, lifespan
+          async def check():
+              async with lifespan(app):
+                  assert app.state.room.address == "26.12.34.56"
+          asyncio.run(check())
+          PY
       - name: Docker logs for failed checks
         if: failure()
         run: |

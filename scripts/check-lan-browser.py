@@ -74,7 +74,13 @@ def play(host, guest, layout, slot, count):
     host.click("#newForm button.primary")
     link = host.page.locator("#lanLink").input_value()
     assert link.startswith("http://127.0.0.2:8081/#join=")
-    guest.page.goto(link)
+    if args.from_menu and layout == "duel":
+        guest.page.goto("http://127.0.0.1:8080/")
+        guest.click("[data-ui=network]")
+        guest.page.locator("#networkInvite").fill(link)
+        guest.click("#networkJoin button")
+    else:
+        guest.page.goto(link)
     guest.page.locator("#lanName").fill("Север")
     guest.click(f'[data-lan=join][data-index="{slot}"]')
     guest.page.locator("[data-lan=ready]").wait_for()
@@ -151,6 +157,7 @@ def play(host, guest, layout, slot, count):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--from-menu", action="store_true", help="Also test the solo menu on 127.0.0.1:8080")
     args = parser.parse_args()
     args.out.mkdir(exist_ok=True, parents=True)
     with sync_playwright() as pw:
@@ -159,7 +166,25 @@ if __name__ == "__main__":
         ])
         host, guest = Player(browser), Player(browser)
         try:
-            host.page.goto("http://127.0.0.1:8081/")
+            if args.from_menu:
+                host.page.goto("http://127.0.0.1:8080/")
+                host.page.get_by_role("button", name="Играть по сети").click()
+                host.page.get_by_text("radmin.bat", exact=True).wait_for()
+                host.page.locator("#networkInvite").fill("http://26.1.2.3:8081/")
+                host.click("#networkJoin button")
+                host.page.get_by_text("Вставьте полную ссылку", exact=False).wait_for()
+                host.click("#dialog [data-ui=close]")
+                host.photo("main-menu")
+                host.click("[data-ui=network]")
+                host.photo("network-menu")
+                with host.context.expect_page() as opened:
+                    host.page.get_by_role("link", name="Открыть запущенный сервер").click()
+                host.page = opened.value
+                host.page.on("pageerror", lambda exc: host.errors.append(str(exc)))
+                host.page.on("websocket", lambda ws: ws.on("framereceived", host.frame))
+                host.page.wait_for_url("http://127.0.0.1:8081/")
+            else:
+                host.page.goto("http://127.0.0.1:8081/")
             play(host, guest, "duel", 1, 2)
             play(host, guest, "teams", 2, 4)
             play(host, guest, "pairs", 7, 8)

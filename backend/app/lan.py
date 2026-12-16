@@ -82,12 +82,21 @@ class Seat:
 
 
 class Room:
-    def __init__(self, address):
+    def __init__(self, address, *, mode="lan"):
         ip = IPv4Address(address)
-        # 127.0.0.2 is reserved here for the two-loopback smoke test.
-        if address != "127.0.0.2" and not any(ip in block for block in NETWORKS):
-            raise ValueError("LAN_IP должен быть частным IPv4-адресом")
-        self.address = address
+        if mode == "lan":
+            # 127.0.0.2 is reserved here for the two-loopback smoke test.
+            if address != "127.0.0.2" and not any(ip in block for block in NETWORKS):
+                raise ValueError("LAN_IP должен быть частным IPv4-адресом")
+        elif mode == "radmin":
+            # 26/8 is NOT private. Only the single address explicitly selected
+            # by the host is published by Compose and accepted by allow().
+            network = IPv4Network("26.0.0.0/8")
+            if ip not in network or ip in (network.network_address, network.broadcast_address):
+                raise ValueError("Укажите IPv4 адаптера Radmin VPN (26.x.x.x)")
+        else:
+            raise ValueError("LAN_MODE должен быть lan или radmin")
+        self.address = str(ip)
         self.peers = set()
         self.seats = {}
         self.options = None
