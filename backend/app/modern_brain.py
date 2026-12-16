@@ -4,6 +4,7 @@ from collections import Counter
 from functools import lru_cache
 
 from . import balance as rules
+from .campaign_brain import CampaignPolicy
 
 
 ECON = {
@@ -47,9 +48,11 @@ def beach_room(geo, dest, sea, blocks, occupied, count):
     return False
 
 
-class ModernPolicy:
+class ModernPolicy(CampaignPolicy):
     def modern_strategy(self):
         plan = ECON[self.profile]
+        if self.campaign and self.profile == "granite":
+            plan = dict(plan, gold=135)  # Make payroll before the market opens.
         reaction = self.profile_reaction()
         if self.time % self.period and reaction is None:
             return self.orders, self.mem, self.mem.get("goal", ""), self.team.get("reason", ""), ""
@@ -76,12 +79,21 @@ class ModernPolicy:
         self.gold_sites = [u for u in self.view["entities"] if u["kind"] == "gold" and u["hp"] > 0]
         self.visible_threats = [self.position(u) for u in self.rivals if u["kind"] != "medic"]
 
+        self.held_slots = 0
+        if self.campaign:
+            if recovering := self.restore_workers():
+                return recovering
+            self.hold_budget()
+            seams = set(self.view["heart"])
+            self.seams = [u for u in self.view["entities"] if u["kind"] in rules.RESOURCES
+                          and u["hp"] and self.position(u) in seams]
         if self.base:
             self.exchange_wood()
             self.plan_technology(plan)
             self.plan_navies()
             self.plan_workers(plan)
             self.plan_recruits(plan)
+            self.places += self.held_slots
             self.plan_abilities()
         if reaction:
             return self.tactical_reaction(reaction)
@@ -96,14 +108,17 @@ class ModernPolicy:
                 members = members[:3 if self.profile == "granite" else 2] if changed else members[:1]
             elif goal == "Оборона штаба":
                 members = members[:self.group]
-            elif goal == "Поздняя разведка":
+            elif goal in ("Поздняя разведка", "Разведка центра"):
                 members = [min(members, key=lambda u: (u["kind"] != "scout", u["id"]))] if members else []
+            elif goal == "Отход из центра":
+                members = [u for u in members if self.geo.dist(self.position(u), self.post["pos"]) < 23]
             elif goal == "Держу резерв" or (goal == "Изучение технологий" and self.truce):
                 members = []
             else:
                 members = sorted(members, key=lambda u: self.geo.dist(self.position(u), target))[:self.group]
             if members:
-                action = "move" if self.truce or goal in ("Береговая разведка", "Поздняя разведка") else "advance"
+                action = "move" if self.truce or goal in ("Береговая разведка", "Поздняя разведка",
+                                                        "Разведка центра", "Отход из центра") else "advance"
                 self.orders.append(self.command(action, members, target))
                 label = f"{action}: {len(members)}"
         self.mem.update(goal=goal, target=target)
@@ -190,6 +205,8 @@ class ModernPolicy:
             if self.fog[scout_site] != "2":
                 return "Береговая разведка", "проверю берег для транспортного порта", scout_site
         post = self.post
+        if self.campaign and (decision := self.central_goal()):
+            return decision
         gather = (self.profile == "granite" or self.profile in ("spark", "kite", "forge") and self.time < 400)
         if post and self.friends and gather and not self.truce:
             if not post["ours"] and (self.profile == "granite" or len(self.friends) >= 3):
@@ -272,6 +289,8 @@ class ModernPolicy:
                                 why="не хватает мест, расширяю личный лимит армии")
             if "gemcraft" in self.techs and self.profile != "reactor" and self.time > 245 and not self.stock["lab"]:
                 self.want_build(75, "lab")
+            if self.campaign:
+                self.plan_settlement(yard)
         if self.danger and self.stock["tower"] < 2:
             self.want_build(157, "tower", why="вышка прикроет штаб и рабочих")
         elif self.profile in ("bastion", "cedar") and self.time >= 190 and not self.stock["tower"]:
@@ -297,6 +316,14 @@ class ModernPolicy:
             wanted_wells = 1
             if self.stock["well"] < wanted_wells:
                 self.want_build(123 if self.profile == "reactor" else 107, "well")
+        if (self.campaign and self.profile in ("kite", "forge") and "drilling" in self.techs
+                and "goldcraft" in self.techs and self.time >= rules.SUPPORT["unlock"]):
+            if not self.stock["station"]:
+                self.want_build(122, "station", why="для контроля центра нужен свежий обзор")
+            if not self.done_or_queued("coordination"):
+                self.research(academy, "coordination", "открою поддержку на клетках под обзором дрона")
+            if "coordination" in self.techs and not self.stock["platform"]:
+                self.want_build(132, "platform", why="сопровожу отряды в центре артиллерией")
         if self.profile == "kite":
             if self.time >= 160 and not self.stock["station"]:
                 self.want_build(110, "station", why="отправлю дрон проверить маршрут")
@@ -405,6 +432,8 @@ class ModernPolicy:
             quota["ore"] = 2
         if self.funds[4] > 54:
             quota["oil"] = 0
+        if self.campaign and (self.team["unpaid"] or self.profile in ("kite", "forge", "granite")):
+            quota["gold"] = 2 if not self.team["unpaid"] else 4
         if self.funds[3] > 90:
             quota["gold"] = 1
         totals = Counter()
@@ -477,10 +506,12 @@ class ModernPolicy:
         can_hire = (post and post.get("room") and post.get("visible") and not post.get("contested")
                     and post.get("hireReady", 0) <= self.tick)
         limit = 3 if self.profile == "granite" else (0 if self.profile == "reactor" else 1)
-        if (can_hire and "gemcraft" in self.techs and self.time >= rules.HIRE_SECONDS
+        if (can_hire and self.sustainable("shooter") and "gemcraft" in self.techs and self.time >= rules.HIRE_SECONDS
                 and self.places >= self.prices["shooter"].pop and sum(u["kind"] == "shooter" for u in self.friends) < limit):
             if self.pay_order("hire", self.base, "shooter", "удерживаю пост, нанимаю стрелка за свой запас"):
                 self.places -= self.prices["shooter"].pop
+                if self.campaign:
+                    self.funds[3] -= 2 * rules.UPKEEP["shooter"]
         target_army = plan["army"] + 4 * bool(self.danger) + max(0, self.team["cap"] - 14)
         already = len(self.friends) + sum(task["product"] in rules.UNITS[1:] for u in self.built for task in u["queue"])
         for building in self.built:
@@ -497,6 +528,8 @@ class ModernPolicy:
                 if product and self.afford(product, True):
                     self.orders.append(self.command("train", [building], product=product))
                     self.places -= self.prices[product].pop
+                    if self.campaign:
+                        self.funds[3] -= 2 * rules.UPKEEP.get(product, 0)
                     already += 1
             elif kind == "lab" and self.profile != "reactor" and self.funds[0] >= 90:
                 choice = next((p for p in ("tools", "armor", "power") if not self.done_or_queued(p)), None)
@@ -512,11 +545,13 @@ class ModernPolicy:
         weights["medic"] -= existing["medic"] * 38
         weights["scout"] -= existing["scout"] * 33
         scores = {k: weights[k] - existing[k] * 6 for k in options
-                  if self.prices[k].pop <= self.places and self.afford(k)}
+                  if self.prices[k].pop <= self.places and self.afford(k) and self.sustainable(k)}
         return max(scores, key=scores.get, default=None)
 
     def plan_abilities(self):
         active = {u["kind"]: u for u in self.built if not u["queue"]}
+        if self.campaign:
+            self.plan_signal(active)
         if self.profile == "kite":
             self.expeditions(active)
             return
@@ -540,12 +575,18 @@ class ModernPolicy:
         elif self.profile == "reactor":
             if "nova" not in self.techs:
                 return
-            if self.funds[4] < self.prices["sun"].oil:
+            if self.campaign and self.team["sunReserved"]:
+                return
+            if self.campaign and self.places < self.prices["sun"].pop:
+                self.economic_reason = "не хватает свободных мест для заряда"
+            elif self.funds[4] < self.prices["sun"].oil:
                 self.economic_reason = "коплю нефть для позднего заряда"
             elif not self.pay_order("prepare", silo, "sun", "исследование завершено, нефтяной резерв накоплен"):
                 self.economic_reason = "коплю оставшиеся материалы для позднего заряда"
         elif self.profile == "forge" and "standard" in self.techs:
             for kind in ("basic", "pulse", "sun"):
+                if self.campaign and kind == "sun" and (self.team["sunReserved"] or self.places < self.prices[kind].pop):
+                    continue
                 if rules.CHARGES[kind] in self.techs and self.pay_order(
                     "prepare", silo, kind, "использую доступный заряд вместо долгого накопления"
                 ):

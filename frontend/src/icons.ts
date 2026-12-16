@@ -1,5 +1,8 @@
 // Small original line glyphs, always paired with a label or accessible name.
 const paths: Record<string, string> = {
+  charter: "M5 22V2m1 2h13l-3 4 3 4H6 M12 18h8m-4-4v8",
+  coordination: "M3 11a9 9 0 0 1 18 0 M7 11a5 5 0 0 1 10 0 M12 11v9m-4 0h8",
+  platform: "M3 19h18v3H3z M6 18v-5h12v5 M12 13V7m-5 3 5-6 5 6 M3 9l3-6m15 6-3-6",
   yard: "M3 20h18v2H3z M6 20V4h3v16 M8 4h13l-2 4H8 M17 8v5l-2 2",
   barracks: "M3 20h18V9h-4V5H7v4H3z M9 20v-6h6v6 M9 10h6",
   tower: "M6 22 9 10h6l3 12 M8 17h8 M6 10V4h3v2h2V4h2v2h2V4h3v6z",

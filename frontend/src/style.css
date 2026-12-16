@@ -763,3 +763,23 @@ kbd {
   padding: 1px 0;
   line-height: 1.16;
 }
+
+/* The strategic layer never intercepts the wheel or sends unit orders. */
+#standards {position:absolute;inset:0;pointer-events:none}
+.field.overview :is(.field-info, .guide, .events, #alerts, .cursor-cell) {display:none}
+.field.overview #battle {cursor:zoom-in}
+.general-head [data-blazon] {
+  display:grid;place-items:center;min-width:40px;height:40px;
+  background:color-mix(in srgb,var(--crest, #84f5ce) 12%,#08151c);
+  border-left:3px solid var(--crest, #84f5ce);border-radius:3px;
+}
+.event-seal {display:inline-flex;vertical-align:middle;border-left:2px solid var(--army);margin:0 6px 0 0;padding-left:3px}
+.event-seal .blazon {width:17px;height:17px}
+.pay-warning {font-size:12px;padding:5px 8px;color:#ffe7c0;background:#502a1c;border:1px solid #d87b4c;border-radius:4px}
+.team-stat .payroll {color:#ffd47d;font-size:11px;display:inline;margin-left:4px}
+.team-stat .payroll.late {color:#ff8267}
+.rule-note {font-size:11px;line-height:1.35;color:#c7e0da;align-self:center}
+.economy-wide .team-stat small.payroll {display:inline;font-size:10px}
+
+#aiLog {margin-left:auto;margin-right:8px;color:var(--teal)}
+#observer:has(.observer-side:nth-child(8)) .observer-side {line-height:1.08}

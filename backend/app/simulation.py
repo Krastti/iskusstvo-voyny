@@ -6,11 +6,12 @@ import json
 from pydantic import ValidationError
 
 from .balance import (
-    START_WOOD, LEVELS,
+    START_WOOD, LEVELS, ISLAND_LIMIT,
     DOCTRINES, FORTRESS_HP, LIMIT, NAMES, PRODUCTS,
     REGROW_SECONDS, TRUCE_SECONDS, VERSION,
 )
 from .brain import Commander
+from .campaign import ledgers, remember_hqs, resolve_support
 from .economy import produce, regrow
 from .field import contacts, movement, resolve_contacts
 from .market import control
@@ -40,6 +41,10 @@ class Game:
             if self.options.map == "frontier"
             else generate(self.options.map, self.options.scenario == 4)
         )
+        if self.board.size == 256 and not self.options.scenario:
+            self.limit = ISLAND_LIMIT * self.hz
+        self.flashes = []
+        self.support = []
         self.geo = grid(self.board.size)
         self.sea = frozenset(self.board.sea)
         self.ridges = self.board.walls.difference(self.board.river, self.board.lakes, self.sea)
@@ -72,6 +77,7 @@ class Game:
         if self.board.version >= 5:
             for team in self.teams:
                 team.modern, team.crystal, team.wood = True, 0, START_WOOD
+                team.campaign = True
         if self.options.mode == "play":
             self.teams[0].profile = "human"
         self.start_position()
@@ -173,6 +179,7 @@ class Game:
     def observe(self):
         self.eyes = vision(self.actors.values(), self.geo, self.alliances, self)
         air_vision(self)
+        remember_hqs(self)
         for s, team in enumerate(self.teams):
             team.explored |= self.eyes[s]
             alliance = self.alliances[s]
@@ -283,6 +290,10 @@ class Game:
                     )
                 team.goal, team.reason = goal, reason
         self.rng = (1664525 * self.rng + 1013904223) & 0xFFFFFFFF
+        if self.flashes:
+            self.flashes = [f for f in self.flashes if self.tick - f["tick"] < self.hz]
+        if self.teams[0].campaign:
+            ledgers(self)
         if self.saplings:
             regrow(self)
         produce(self)
@@ -290,6 +301,8 @@ class Game:
         if self.sea:
             update_ships(self)
         engaged, effects = contacts(self)
+        if self.support:
+            resolve_support(self, effects)
         update_zones(self, effects)
         movement(self, engaged)
         resolve_contacts(self, effects)
@@ -305,6 +318,7 @@ class Game:
         bases = {u.side for u in self.actors.values() if u.kind == "hq" and not u.remaining}
         alive = {self.alliances[s] for s in bases}
         if self.options.layout in ("ffa", "eight", "pairs"):
+            before = len(self.eliminated)
             for s, team in enumerate(self.teams):
                 if self.alliances[s] in alive or s in self.eliminated:
                     continue
@@ -316,6 +330,8 @@ class Game:
                     self.remove(obj)
                 team.goal, team.reason = "Выбыл", "Потерян последний штаб"
                 self.notice(-1, f"Сторона {s + 1} ({NAMES[team.profile]}) выбыла")
+            if len(self.eliminated) != before:
+                self.observe()  # Discard stale allied vision before delivery or saving.
         if len(alive) < 2:
             winner = next(iter(alive), -1)
             reason = (
@@ -368,7 +384,7 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", VERSION):
+        if version not in ("local-1", "local-2", "local-3", "local-4", "local-5", "local-6", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None
@@ -401,6 +417,11 @@ class Game:
         """Reissue player requests at their original ticks. AI is recomputed, not trusted."""
         copy = Game(self.options.model_dump(), board=self.board)
         copy.truce_until = self.truce_until
+        copy.limit = self.limit
+        for src, dst in zip(self.teams, copy.teams):
+            dst.campaign = src.campaign
+            if not src.campaign:
+                dst.known_hqs.clear()
         copy.regrow_seconds = self.regrow_seconds
         timeline = defaultdict(list)
         if self.options.mode == "play":

@@ -1,6 +1,8 @@
 import * as T from "three";
 import { airframes } from "./flights";
 import { shipPose } from "./ships";
+import { actions } from "./action-art";
+import { activeBases, attackPose, clockTick } from "./board";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
 import type { Building, Entity, Kind, Point, Resource, State } from "./types";
@@ -41,6 +43,10 @@ const art: Record<Kind, Part[]> = {
     [0,.68,0,.62,.06,.62,10],[0,1.10,0,.79,.13,.79],
     [0,1.26,0,.63,.24,.64,2],[0,1.44,0,.85,.16,.81,1],
     [0,1.28,.34,.30,.13,.07,12], [.34,1.28,0,.07,.13,.30,12]],
+  platform: [[0,.09,0,.98,.18,.98,2],[0,.25,0,.82,.22,.78],
+    [0,.45,0,.6,.23,.55,2],[0,.60,0,.56,.11,.53,1],
+    [-.31,.53,0,.12,.43,.48],[.31,.53,0,.12,.43,.48],
+    [0,.71,0,.3,.17,.3,22,0,.785],[0,.87,0,.17,.14,.17,1,0,.785]],
   port: [[0,.09,0,.99,.18,.99,9],[0,.17,0,.92,.08,.92,10],
     [-.25,.40,-.19,.39,.39,.38],[-.25,.64,-.19,.48,.14,.46,1],
     [.28,.58,.08,.11,.84,.11,2],[.12,.98,.08,.44,.10,.10,3],
@@ -85,7 +91,7 @@ const farNodes:Record<Resource,Part[]> = {
   crystal: [[0,.28,0,.62,.58,.62,4,0,.44]],
   wood: [[0,.36,0,.76,.64,.76,14],[0,.86,0,.44,.41,.44,16]],
 };
-const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port"]);
+const buildings = new Set<Kind>(["hq","house","depot","lab","factory","academy","airfield","well","station","silo","yard","barracks","tower","port","platform"]);
 const isNode = (k:Kind):k is Resource => k === "ore" || k === "crystal" || k === "wood" || k === "gold" || k === "oil";
 const cargoPaint = {ore:7,crystal:4,wood:18,gold:11,oil:22};
 const limit = (v:number,lo:number,hi:number) => lo>hi ? (lo+hi)/2 : Math.max(lo,Math.min(hi,v));
@@ -139,6 +145,7 @@ export class Battlefield {
   private software=false;
   private rocks:Batch;
   private passTiles=new Set<number>();
+  private showConstruction=false;
   private boundaryAt:Point|null=null;
   private boundaryRadii?:number[];
   private motion:Batch;
@@ -310,6 +317,16 @@ export class Battlefield {
     }
   }
   listener():{center:Point;scale:number} {return {center:this.look,scale:this.scale};}
+  get overview() {return this.scale >= Math.min(38,this.size*.39);}
+  banner([x,z]:Point):Point {
+    const p=new T.Vector3(x+.15,1.12,z-.13).project(this.camera);
+    return [(p.x+1)*this.width/2,(1-p.y)*this.height/2];
+  }
+  construction(active:boolean):void {
+    if(this.showConstruction===active)return;
+    this.showConstruction=active;
+    this.repaint(performance.now(),true);
+  }
   private view() {
     const halfY=this.scale, halfX=halfY*this.width/this.height;
     this.camera.left=-halfX; this.camera.right=halfX;
@@ -496,7 +513,7 @@ export class Battlefield {
     this.paused=s.paused;
     if(changed){
       this.match=s.match; this.tracks.clear(); this.selected.clear(); this.markAt=null;
-      this.homes=s.homes ?? [[9,32]];
+      this.homes=s.homes.filter(([x,y])=>x>=0 && y>=0);
       this.seed=s.options.seed|0;
       this.setBoard(s.size || 64);
       this.look=[...(this.homes[0] ?? [9,32])];
@@ -534,6 +551,7 @@ export class Battlefield {
   private repaint(now:number, alloc:boolean) {
     if(alloc) {this.used=[0,0,0];this.padUsed=0;this.indicUsed=0;}
     let active=false, wrote=alloc;
+    const gameTick=this.state?clockTick(this.state,now,this.lastTickAt):0;
     const distant = this.scale > 23 || this.pixelsPerTile() < 16;
     for(const t of this.tracks.values()){
       const e=t.e, node=isNode(e.kind), base=buildings.has(e.kind);
@@ -556,11 +574,10 @@ export class Battlefield {
       } else if(t.first[0]===-1)continue;
       active ||= moving || working;
       const phase=now*.008+e.id;
-      const hit=e.hit && !this.paused ? .12*Math.max(0,Math.sin(phase*1.65)) : 0;
-      const tx=hit&&e.hit ? Math.sign(e.hit[0]-x)*hit : 0;
-      const tz=hit&&e.hit ? Math.sign(e.hit[1]-z)*hit : 0;
-      const bob=moving ? .028+.025*Math.sin(phase*1.6) : working&&!base ? .018+.018*Math.sin(phase) : 0;
-      const yaw=node||base?0:t.yaw;
+      const hit=!base && e.hit ? attackPose(e,gameTick,this.state!.hz) : null;
+      const tx=hit?.x ?? 0, tz=hit?.z ?? 0;
+      const bob=moving ? .028+.025*Math.sin(phase*1.6) : working&&!base&&!hit ? .018+.018*Math.sin(phase) : 0;
+      const yaw=node||base?0:hit?.yaw??t.yaw;
       const cs=Math.cos(yaw), sn=Math.sin(yaw);
       const roll = hash(e.id*57+this.seed);
       const built=base ? .22+.78*e.progress : e.kind==="wood" ? (this.biomes[z*this.size+x]==="f" ? .91+roll*.49 : .79+roll*.29) :
@@ -657,6 +674,28 @@ export class Battlefield {
         block(x(p)+Math.sin(yaw)*r,.14,z(p)+Math.cos(yaw)*r,.49,.055,.095,col,yaw);
       }
     };
+    const player=s.teams[0];
+    if(player?.campaign && this.showConstruction) {
+      for(const hq of activeBases(s)) {
+        const [cx,cy]=hq.pos, r=player.buildRadius;
+        for(let dx=-r;dx<=r;dx++) {
+          const dy=Math.floor(Math.sqrt(r*r-dx*dx));
+          for(const [x,y] of [[dx,dy],[dx,-dy],[dy,dx],[-dy,dx]]) {
+            const col=cx+x,row=cy+y;
+            if(col>=0&&col<s.size&&row>=0&&row<s.size) block(col,.18,row,.76,.062,.76,0xb6ff79);
+          }
+        }
+      }
+    }
+    if(player?.campaign && [...this.selected].some(id=> {
+      const e=this.tracks.get(id)?.e;
+      return e?.kind==="platform" && e.side===0;
+    })) {
+      for(const mark of player.marks) {
+        circle(mark.pos,mark.radius,0x75fff7);
+        block(x(mark.pos),.12,z(mark.pos),.78,.09,.78,0x75fff7);
+      }
+    }
     const post=s.post;
     if(post){
       const a=x(post.pos), b=z(post.pos);
@@ -712,18 +751,18 @@ export class Battlefield {
   private sky(now:number) {
     const s=this.state;
     if(!s)return;
-    const dt=s.paused || s.result ? 0 : Math.min(.12,(now-this.lastTickAt)/1000);
-    const tick=s.tick+dt*s.hz*s.speed;
+    const tick=clockTick(s,now,this.lastTickAt);
     const frames=airframes(s,tick);
     this.bursts=this.bursts.filter(b=>tick-b.tick<s.hz*.9);
     const ships = s.teams.flatMap((team,side)=>team?.ship ? [{side, ship:team.ship}] : []);
     const contacts=s.otherShips ?? [];
-    if(!this.movingSky && !frames.length && !this.bursts.length && !ships.length && !contacts.length) return;
-    this.movingSky=!!(frames.length || this.bursts.length || ships.length || contacts.length);
+    if(!this.movingSky && !frames.length && !this.bursts.length && !ships.length && !contacts.length && !s.flashes.length) return;
+    this.movingSky=!!(frames.length || this.bursts.length || ships.length || contacts.length || s.flashes.length);
     let used=0;
     const box=(x:number,y:number,z:number,w:number,h:number,d:number,color:number,yaw=0)=>{
       if(used<2048)this.draw(this.motion,used++,x,y,z,w,h,d,color,yaw);
     };
+    actions(s,tick,palettes,box);
     const time=tick/s.hz;
     for(const p of contacts) {
       if(s.fog[p]!=="2")continue;
@@ -879,6 +918,10 @@ export class Battlefield {
   }
   private frame=(now:number)=>{
     if(this.dead)return;
+    if(this.overview) {
+      this.raf=requestAnimationFrame(this.frame);
+      return;
+    }
     if(this.groundDirty){this.ground();this.repaint(now,true);}
     else if(this.animated) this.repaint(now,false);
     this.sky(now);

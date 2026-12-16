@@ -1,0 +1,12 @@
+layout,seed,profiles,end_seconds,winner_alliance_zero_based,result,orders,rejected,sqlite_reopens,first_contact_near_post_seconds,first_support_seconds,first_second_hq_seconds,observed_worker_recovery_seconds
+duel,42,kite forge,1290.0,0,Уничтожены все штабы соперника,559,0,3,162.1,590.0,,
+duel,17,kite bastion,1800.0,1,Истекло время. Очки: 1652 : 2164,777,0,5,195.9,610.0,460.9,1400.9
+duel,1,reactor bastion,1800.0,1,Истекло время. Очки: 1447 : 2399,582,0,6,224.7,,785.9,
+duel,17,reactor bastion,1800.0,1,Истекло время. Очки: 1055 : 2454,646,0,7,1134.9,,460.9,1280.9
+duel,57,reactor bastion,1800.0,0,Истекло время. Очки: 2314 : 2010,712,0,7,836.0,,741.9,
+duel,91,reactor granite,726.0,1,Уничтожены все штабы соперника,336,0,0,,,,
+duel,115,reactor bastion,1756.4,1,Уничтожены все штабы соперника,527,0,8,745.6,,575.9,1185.9
+ffa,42,bastion spark kite forge,1800.0,0,Истекло время. Очки: 2822 : 868 : 1877 : 1794,1453,0,5,140.9,685.0,526.9,
+teams,23,bastion spark kite forge,1800.0,1,Истекло время. Очки: 2827 : 4601,1365,0,4,140.7,615.0,,
+eight,17,bastion spark kite forge reactor cedar granite amber,3600.0,0,Истекло время. Очки: 3299 : 2535 : 2151 : 2203 : 2564 : 2166 : 1878,5776,0,10,182.1,660.0,542.9,
+pairs,42,bastion spark kite forge reactor cedar granite amber,3600.0,2,Истекло время. Очки: 3257 : 3042 : 4631 : 4376,5306,0,11,195.1,,652.9,

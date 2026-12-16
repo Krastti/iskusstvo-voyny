@@ -7,7 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .balance import (
-    AREAS,
+    AREAS, AIR, BUILD_RADIUS, campaign_products, UPKEEP, UPKEEP_PERIOD,
     board_radius,
     RESOURCES,
     INITIAL,
@@ -85,6 +85,7 @@ class Command(Strict):
         "recall",
         "prepare",
         "activate",
+        "support",
     ]
     ids: list[Annotated[int, Field(gt=0)]] = Field(min_length=1, max_length=MAX_POP)
     at: list[Annotated[int, Field(ge=0, lt=256)]] | None = Field(default=None, min_length=2, max_length=2)
@@ -97,7 +98,7 @@ class Command(Strict):
     def check_shape(self):
         if len(set(self.ids)) != len(self.ids):
             raise ValueError("Повтор объекта")
-        if self.action in ("move", "advance", "patrol", "rally", "build", "drone", "transport", "sail", "activate") and self.at is None:
+        if self.action in ("move", "advance", "patrol", "rally", "build", "drone", "transport", "sail", "activate", "support") and self.at is None:
             raise ValueError("Нужна точка")
         if self.action in ("build", "train", "research") and self.product not in PRODUCTS:
             raise ValueError("Нужен тип")
@@ -128,6 +129,7 @@ class Entity:
     ready: int = 0
     last_hit: int = -100
     hit_pos: int | None = None
+    hit_audience: int | None = None
     offline: int = 0
     charge: str | None = None
     ship_ready: bool = False
@@ -159,7 +161,7 @@ class Entity:
         self.order = {}
         self.assign(next_order, append=True)
 
-    def show(self, hz: int, tick: int, eyes: int | None, private: bool, point) -> dict:
+    def show(self, hz: int, tick: int, eyes: int | None, private: bool, point, viewer=None) -> dict:
         progress = 1 - self.remaining / (PRODUCTS[self.kind].seconds * hz) if self.remaining else 1
         data = dict(
             id=self.id,
@@ -175,6 +177,8 @@ class Entity:
         if self.offline > tick:
             data["offline"] = self.offline
         if private and self.side >= 0:
+            if self.kind == "platform":
+                data["available"] = self.ready
             if self.kind == "port":
                 data["shipReady"] = self.ship_ready
             if self.charge:
@@ -195,10 +199,12 @@ class Entity:
                 data["destination"] = list(point(self.order["pos"]))
         if (
             self.hit_pos is not None
-            and tick - self.last_hit <= hz * 0.35
+            and tick - self.last_hit <= hz * 0.8
+            and (viewer is None or self.hit_audience is None or bit(viewer) & self.hit_audience)
             and (eyes is None or bit(self.hit_pos) & eyes)
         ):
             data["hit"] = list(point(self.hit_pos))
+            data["hitTick"] = self.last_hit
         return data
 
 
@@ -212,6 +218,11 @@ class Team:
     oil: int = 0
     upgrades: list[str] = field(default_factory=list)
     modern: bool = False
+    campaign: bool = False  # False for local-6 and earlier, irrespective of terrain.
+    grants: int = 0
+    sun_uses: int = 0
+    unpaid: bool = False
+    known_hqs: dict[str, int] = field(default_factory=dict)
     ship: dict | None = None
     drone: dict | None = None
     flight: dict | None = None
@@ -226,7 +237,22 @@ class Team:
 
     @property
     def prices(self):
+        if self.campaign:
+            return campaign_products(self.sun_uses)
         return MODERN_PRODUCTS if self.modern else PRODUCTS
+
+    def upkeep(self, own):
+        if not self.campaign:
+            return 0
+        # A passenger is still on the roster. Orders are not yet employees.
+        return sum(UPKEEP.get(u.kind, 0) for u in own) + sum(
+            UPKEEP.get(u["kind"], 0) for trip in (self.flight, self.ship) if trip
+            for u in trip["passengers"]
+        )
+
+    @staticmethod
+    def sun_reserved(own):
+        return any(u.charge == "sun" or any(q["product"] == "sun" for q in u.queue) for u in own)
 
     def capacity(self, own):
         used = cap = 0
@@ -235,6 +261,8 @@ class Team:
         has_hq = False
         for obj in own:
             used += prices[obj.kind].pop
+            if obj.charge == "sun":
+                used += prices["sun"].pop
             if not obj.remaining:
                 cap += supply.get(obj.kind, 0)
                 has_hq |= obj.kind == "hq"
@@ -271,7 +299,15 @@ class Team:
             ship=(dict(self.ship, passengers=[dict(id=u["id"], kind=u["kind"])
                                              for u in self.ship["passengers"]])
                   if self.ship else None),
-            reserved=sum(self.prices[item["product"]].pop for u in own for item in u.queue),
+            campaign=self.campaign,
+            sunUses=self.sun_uses,
+            sunPrice=vars(self.prices["sun"]).copy(),
+            sunReserved=self.campaign and self.sun_reserved(own),
+            upkeep=self.upkeep(own),
+            upkeepDue=(tick // (hz * UPKEEP_PERIOD) + 1) * hz * UPKEEP_PERIOD,
+            unpaid=self.unpaid,
+            reserved=(sum(self.prices[item["product"]].pop for u in own for item in u.queue)
+                      + sum(self.prices["sun"].pop for u in own if u.charge == "sun")),
             pop=pop,
             cap=cap,
             idle=idle,
@@ -370,6 +406,13 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             teams[s] = team.show(game.own(s), game.tick, game.hz)
             teams[s]["heliRadius"] = HELI_RADIUS.get(game.board.size, 0) if team.modern else 0
             teams[s]["radius"] = board_radius(game.board.size, team.upgrades)
+            teams[s]["buildRadius"] = BUILD_RADIUS.get(game.board.size, 0) if team.campaign else 0
+            teams[s]["marks"] = [
+                dict(pos=ally.drone["pos"], end=ally.drone["end"], radius=AIR["reveal"])
+                for i, ally in enumerate(game.teams)
+                if team.campaign and game.alliances[s] == game.alliances[i] and ally.drone
+                and ally.drone["end"] > game.tick
+            ]
     entities = []
     # Static deposits are often thousands of cells. Players and planners only
     # enumerate discovered nodes. A harvested tree stays in memory under fog.
@@ -383,7 +426,7 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             data = obj.show(game.hz, game.tick, eyes, False, game.geo.point)
             data["hp"] = stock
         elif eyes is None or eyes & bit(obj.pos):
-            data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side, game.geo.point)
+            data = obj.show(game.hz, game.tick, eyes, side is None or side == obj.side, game.geo.point, side)
         else:
             continue
         entities.append(data)
@@ -396,16 +439,34 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
             notice = {k: v for k, v in entry.items() if k != "side"}
             notice["id"] = entry["serial"][side] if side is not None else entry["id"]
             notice.pop("serial")
+            if side is None and entry["side"] >= 0:
+                notice["commander"] = entry["side"]
             events.append(notice)
             if len(events) == 30:
                 if side is None:
                     # Keep older plan changes in observer history, never in the play feed.
                     for old in reversed(game.events[: entry["id"] - 1]):
                         if " · Utility AI · " in old["text"]:
-                            events.append({k: v for k, v in old.items() if k not in ("side", "serial")})
+                            events.append(dict({k: v for k, v in old.items() if k not in ("side", "serial")},
+                                               commander=old["side"]))
                 break
+    # Do not expose start markers or the locations of unseen rich veins.
+    # Known enemy outposts are last-seen markers, not live object references.
+    private = side is not None and game.teams[side].campaign
+    memory = game.teams[side].known_hqs if private else {}
+    headquarters = [dict(pos=int(p), side=i) for p, i in memory.items()
+                    if not eyes & bit(int(p))]
+    flashes = []
+    if not planning:
+        for f in game.flashes:
+            if side is not None and (not f["audience"] & bit(side) or not eyes & bit(f["pos"])
+                                     or "from" in f and not eyes & bit(f["from"])):
+                continue
+            flashes.append({key: value for key, value in f.items() if key != "audience"})
     return dict(
         type="state",
+        flashes=flashes,
+        remembered=sorted(headquarters, key=lambda mark: mark["pos"]),
         tick=game.tick,
         hz=game.hz,
         options=game.options.model_dump(exclude_none=True),
@@ -414,7 +475,8 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
         paused=game.paused,
         result=game.result,
         size=game.board.size,
-        homes=[list(game.geo.point(p)) for p in game.board.homes],
+        homes=[list(game.geo.point(p)) if not private or i == side or eyes & bit(p) else [-1, -1]
+               for i, p in enumerate(game.board.homes)],
         alliances=game.alliances.copy(),
         eliminated=game.eliminated.copy(),
         gates=list(game.board.gates),
@@ -431,7 +493,7 @@ def public_world(game, side: int | None, *, planning=False, observer_delta=False
         bridges=list(game.board.bridges),
         sea=game.sea if planning else [] if observer_delta else list(game.board.sea),
         otherShips=visible_ships(game, side) if side is not None else [],
-        heart=list(game.board.heart),
+        heart=[p for p in game.board.heart if not private or game.teams[side].explored & bit(p)],
         passes=[] if planning else list(game.board.passes),
         truceUntil=game.truce_until,
         regrowSeconds=game.regrow_seconds,

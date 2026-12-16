@@ -2,8 +2,8 @@
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
 export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter";
-export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft";
+export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo" | "yard" | "barracks" | "tower" | "port" | "platform";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2" | "gemcraft" | "goldcraft" | "charter" | "coordination";
 export type Charge = "basic" | "pulse" | "sun";
 export type Product = Unit | Building | Upgrade | Charge | "ship";
 export type Kind = Unit | Building | Resource;
@@ -31,7 +31,8 @@ export type Order =
   | "sail"
   | "recall"
   | "prepare"
-  | "activate";
+  | "activate"
+  | "support";
 export interface Options {
   map: MapName;
   seed: number; // 0..2147483647
@@ -79,6 +80,14 @@ export interface Price {
   sight?: number;
 }
 export interface Rules {
+  campaign: {
+    requires: Partial<Record<Product, Upgrade>>;
+    support: {unlock:number; radius:number; points:number; cooldown:number};
+    upkeep: Partial<Record<Product, number>>;
+    period: number;
+    unpaid: number;
+    income: [number, number, number];
+  };
   products: Record<Product, Price>;
   modernProducts?: Record<Product, Price>;
   yardRequired?: Product[];
@@ -97,7 +106,7 @@ export interface Rules {
 export interface Entity {
   id: number;
   kind: Kind;
-  side: number; // -1 neutral, 0..3 playable sides
+  side: number; // -1 neutral, 0..7 playable sides
   pos: Point;
   hp: number; // remaining stock for nodes
   maxHp: number;
@@ -107,6 +116,8 @@ export interface Entity {
   offline?: number;
   charge?: Charge;
   shipReady?: boolean;
+  available?: number;
+  hitTick?: number;
   rally?: Point;
   destination?: Point;
   hit?: Point; // brief contact animation toward a visible target
@@ -120,6 +131,15 @@ export interface Trip {
   end: number;
 }
 export interface Team {
+  campaign: boolean;
+  buildRadius: number;
+  marks: {pos:number; end:number; radius:number}[];
+  sunPrice: Price;
+  sunReserved: boolean;
+  sunUses: number;
+  upkeep: number;
+  upkeepDue: number;
+  unpaid: boolean;
   radius: number;
   heliRadius?: number;
   reserved?: number;
@@ -156,6 +176,7 @@ export interface Notice {
   id: number;
   tick: number;
   text: string;
+  commander?: number;
   cue?: "foundation" | "complete";
   pos?: Point;
 }
@@ -170,7 +191,9 @@ export interface State {
   paused: boolean;
   speed: number;
   size: number;
-  homes: Point[];
+  homes: Point[]; // [-1,-1] for unseen starts; never use starts to infer control.
+  remembered: {pos: number; side: number}[];
+  flashes: {kind:"melee" | "ranged" | "heal" | "support" | "fall"; pos:number; from?:number; side:number; tick:number}[];
   alliances: number[];
   eliminated: number[];
   generator: number;
