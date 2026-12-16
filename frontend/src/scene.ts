@@ -1,4 +1,5 @@
 import * as T from "three";
+import { airframes } from "./flights";
 import { VoxelBatch } from "./voxel";
 type Batch = T.InstancedMesh | VoxelBatch;
 import type { Building, Entity, Kind, Point, Resource, State } from "./types";
@@ -39,6 +40,9 @@ const art: Record<Kind, Part[]> = {
           [-.25,.25,-.22,.33,.36,.08],[-.25,.28,-.266,.175,.175,.026,1,0,Math.PI/4],[-.16,.08,.025,.17,.14,.36,2],[.16,.08,.025,.17,.14,.36,2]],
   runner: [[0,.20,0,.22,.21,.46],[-.16,.15,.06,.13,.14,.28],[.16,.15,.06,.13,.14,.28],[0,.34,-.13,.14,.12,.18,1]],
   medic: [[0,.26,0,.45,.23,.43],[0,.4,0,.16,.04,.34,1],[0,.4,0,.34,.04,.12,1],[-.17,.12,0,.12,.11,.32,2],[.17,.12,0,.12,.11,.32,2]],
+  shooter: [[0,.22,0,.33,.41,.31],[0,.51,0,.28,.18,.28,1],[0,.61,0,.53,.065,.51,2],
+            [0,.68,0,.29,.12,.31],[.19,.33,.05,.10,.10,.61,2],[.19,.33,.39,.11,.13,.12,3],
+            [0,.32,-.18,.27,.25,.12,3]],
   heavy: [[0,.20,0,.49,.25,.49],[-.24,.14,0,.17,.19,.57,2],[.24,.14,0,.17,.19,.57,2],[0,.39,0,.36,.24,.36],[0,.54,0,.21,.08,.21,1]],
   // Iron has silvery, flat seams; gold has warm faceted inclusions.
   ore: [[0,.105,0,.91,.20,.83,2],[-.18,.27,.12,.43,.30,.56,5],[.21,.34,-.13,.37,.45,.46,6],
@@ -116,6 +120,12 @@ export class Battlefield {
   private drawBounds:[Point,Point]=[[0,0],[63,63]];
   private software=false;
   private rocks:Batch;
+  private passTiles=new Set<number>();
+  private boundaryAt:Point|null=null;
+  private motion:Batch;
+  private lastTickAt=0;
+  private movingSky=false;
+  private bursts:{pos:number; tick:number; color:number}[]=[];
   private pieces:Batch[];
   private pads:Batch;
   private indicators:Batch;
@@ -204,6 +214,7 @@ export class Battlefield {
     this.scene.add(this.skirt);
     this.setBoard(64);
     this.rocks=mesh(box,lit,8192);
+    this.motion=mesh(box,flat,2048);
     this.cover=mesh(box,lit,4096);
     const cap=8192;
     this.pieces=[mesh(box,lit,cap),mesh(jewel,lit,cap),mesh(wedge,lit,cap)];
@@ -265,6 +276,7 @@ export class Battlefield {
   private watershed(s:State) {
     const n=s.size;
     this.biomes=s.biomes;
+    this.passTiles=new Set(s.passes);
     this.wet=new Uint8Array(n*n);
     this.shore=new Uint8Array(n*n);
     for(const i of s.river) this.wet[i]=1;
@@ -320,6 +332,7 @@ export class Battlefield {
           if(court && (x+z)%2===0) t.multiplyScalar(1.11);
           if(axial && (court || plazaEdge)) t.lerp(f.setHex(0xc5c4a4),.25);
           if(plazaEdge && !axial) t.lerp(f.setHex(0x59645f),.27);
+          if(this.passTiles.has(i)) t.setHex(0xe2bb81).multiplyScalar(.92+.13*roll);
           if(this.wet[i]){
             const color = this.wet[i]===3 ? 0x905e39 : this.shore[i] ? 0x50b4ad
               : this.wet[i]===1 ? 0x2488a7 : 0x30789b;
@@ -381,11 +394,14 @@ export class Battlefield {
           }
         }else if(this.walls.has(i)){
           if(rocks+2>=8192)continue;
-          const h=.31+.40*roll;
-          t.setHex(desert?0xa05b3a:0x7d8170).multiplyScalar(dim);
+          // Lift the spine where neighbouring slopes meet, leave pass edges low.
+          const neighbors = [i-1,i+1,i-this.size,i+this.size].filter(p=>this.walls.has(p) && !this.wet[p]).length;
+          const crest = this.passTiles.size > 0 && neighbors === 4;
+          const h = this.passTiles.size ? .26+.17*neighbors+.35*roll+(crest?.36+.42*roll:0) : .31+.40*roll;
+          t.setHex(desert?0xa05b3a:0x65727a).multiplyScalar(dim);
           this.draw(this.rocks,rocks++,x,h*.5,z,.98,h,.98,t);
-          if(this.scale<23 && roll>.34){
-            t.setHex(desert?0xcf8853:0xa2a28a).multiplyScalar(dim);
+          if(this.scale<23 && (crest || roll>.34)){
+            t.setHex(crest && roll>.36 ? (desert?0xffd49a:0xe6f4f3) : (desert?0xcf8853:0x9ca9aa)).multiplyScalar(dim);
             this.draw(this.rocks,rocks++,x-.095,h+.09,z+.075,.79,.18+roll*.12,.72,t);
           }
           // No ornamental trees: every tall tree the player sees is harvestable.
@@ -448,6 +464,14 @@ export class Battlefield {
   update(s:State):void {
     const now=performance.now();
     const changed=this.match!==s.match;
+    if(changed || !this.state || s.tick<this.state.tick) this.bursts=[];
+    else if(!s.paused && !s.result) {
+      for(const effect of this.state.effects) {
+        if(effect.end>this.state.tick && effect.end<=s.tick && s.fog[effect.pos]==="2")
+          this.bursts.push({pos:effect.pos, tick:effect.end, color:this.tint(effect.kind)});
+      }
+    }
+    if(changed || this.state?.tick !== s.tick || this.paused !== s.paused) this.lastTickAt=now;
     this.state=s;
     this.paused=s.paused;
     if(changed){
@@ -621,26 +645,98 @@ export class Battlefield {
       }
     }
     for(const zone of s.effects) circle(zone.pos,zone.radius,0xff654e);
-    s.teams.forEach((team,side)=>{
-      const color=palettes[side][0];
-      if(team?.drone){
-        const p=team.drone.pos;
-        block(x(p),1.69,z(p),.45,.21,.38,color);
-        for(const sign of [-1,1]) block(x(p)+sign*.32,1.81,z(p),.40,.048,.12,0xeaffd1);
-        block(x(p),.055,z(p),.34,.04,.32,0x283134);
+    if(this.boundaryAt && s.teams[0]) {
+      const [cx,cy] = this.boundaryAt;
+      const radius = s.teams[0].radius;
+      // Draw the same integer edge accepted by the server, not a ballistic path.
+      for(let dx=-radius;dx<=radius;dx++){
+        const dy=Math.floor(Math.sqrt(radius*radius-dx*dx));
+        for(const [a,b] of [[dx,dy],[dx,-dy],[dy,dx],[-dy,dx]]){
+          const x=cx+a,y=cy+b;
+          if(x>=0 && y>=0 && x<s.size && y<s.size) block(x,.18,y,.67,.085,.67,0xffdc58);
+        }
       }
-      const trip=team?.flight;
-      if(trip){
-        const f=limit((s.tick-trip.start)/(trip.end-trip.start),0,1);
-        const t=trip.returning ? 1-f : f;
-        const a=x(trip.origin)*(1-t)+x(trip.pos)*t, b=z(trip.origin)*(1-t)+z(trip.pos)*t;
-        block(a,1.68,b,.54,.38,.88,color);
-        block(a,1.74,b+.4,.49,.25,.24,0x2d4556);
-        block(a,1.79,b-.69,.13,.14,.60,color);
-        block(a,2,b,1.6,.046,.09,0xeaffd1,s.tick*.57);
-        block(a,.055,b,.54,.04,.88,0x283134);
+    }
+  }
+  boundary(at:Point|null):void {
+    this.boundaryAt=at;
+    this.repaint(performance.now(), true);
+  }
+  private tint(kind:string) {
+    return kind==="pulse" ? 0x7af9ff : kind==="sun" ? 0xffc539 : 0xff6d3e;
+  }
+
+  private sky(now:number) {
+    const s=this.state;
+    if(!s)return;
+    const dt=s.paused || s.result ? 0 : Math.min(.12,(now-this.lastTickAt)/1000);
+    const tick=s.tick+dt*s.hz*s.speed;
+    const frames=airframes(s,tick);
+    this.bursts=this.bursts.filter(b=>tick-b.tick<s.hz*.9);
+    if(!this.movingSky && !frames.length && !this.bursts.length) return;
+    this.movingSky=!!(frames.length || this.bursts.length);
+    let used=0;
+    const box=(x:number,y:number,z:number,w:number,h:number,d:number,color:number,yaw=0)=>{
+      if(used<2048)this.draw(this.motion,used++,x,y,z,w,h,d,color,yaw);
+    };
+    const time=tick/s.hz;
+    for(const {kind,side,pos:[x,z],height:y,phase:f} of frames) {
+      const paint=side<0 ? this.tint(kind) : palettes[side][0];
+      const dark=0x203445, glass=0x9ceeff, white=0xfff5df;
+      box(x,.07,z,.55,.036,.54,0x243b3d);
+      if(kind==="drone"){
+        box(x,y,z,.64,.28,.45,paint);
+        box(x,y+.13,z,.44,.12,.38,white);
+        box(x,y-.07,z+.26,.25,.16,.13,dark);
+        box(x,y-.07,z+.34,.13,.09,.04,glass);
+        for(const a of [-1,1]) for(const b of [-1,1]){
+          box(x+a*.35,y,z+b*.26,.27,.068,.25,dark);
+          box(x+a*.47,y+.09,z+b*.34,.10,.20,.10,paint);
+          box(x+a*.47,y+.21,z+b*.34,.54,.04,.08,white, time*18*a*b);
+        }
+      } else if(kind==="transport"){
+        box(x,y,z,.75,.53,1.15,paint);
+        box(x,y+.08,z+.45,.68,.39,.45,dark);
+        box(x,y+.11,z+.55,.70,.25,.31,glass);
+        box(x,y+.08,z-.87,.19,.19,.92,paint);
+        box(x,y+.24,z-1.23,.12,.55,.26,white);
+        box(x,y+.32,z,.16,.37,.16,dark);
+        for(const a of [-1,1]){
+          box(x+a*.30,y-.30,z,.08,.28,.07,dark);
+          box(x+a*.30,y-.42,z,.09,.08,1.24,white);
+          box(x+a*.39,y+.06,z-.10,.04,.24,.46,dark);
+          box(x,y+.55,z,2.4,.046,.09,white,time*13+a*Math.PI/4);
+        }
+        box(x+.10,y+.29,z-1.23,.07,.06,.47,dark,time*18);
+      } else {
+        // Toy silhouettes: bright cap, stepped body and short blinking ribbon.
+        const width=kind==="sun"?.50:kind==="pulse"?.36:.28;
+        box(x,y,z,width,.70,width,white);
+        box(x,y+.39,z,width*.86,.18,width*.86,paint);
+        box(x,y+.51,z,width*.5,.13,width*.5,paint);
+        box(x,y-.27,z,width+.07,.14,width+.07,dark);
+        for(const a of [-1,1]) box(x+a*width*.66,y-.21,z,.17,.38,.16,paint);
+        if(kind==="pulse")box(x,y+.04,z,.59,.13,.59,glass);
+        if(kind==="sun")box(x,y+.10,z,.59,.29,.59,paint);
+        for(let i=0;i<4;i++) {
+          const d=.27-i*.05;
+          box(x,y-.43-i*.18-.05*Math.cos(23*time),z,d,.18,d,i%2 ? paint:0xffe786);
+        }
+        if(f<.18) for(let i=0;i<6;i++) {
+          box(x+.66*Math.cos(i),.5+f*2,z+.66*Math.sin(i),.24,.26,.24,0xffd897);
+        }
       }
-    });
+    }
+    for(const b of this.bursts) {
+      const f=(tick-b.tick)/(.9*s.hz),d=.39*(1-f);
+      for(let i=0;i<16;i++) {
+        const a=i*Math.PI/8;
+        box(b.pos%s.size+Math.cos(a)*f*2,.4+Math.sin(f*Math.PI)*(1+i%3)*.51,
+          Math.floor(b.pos/s.size)+Math.sin(a)*f*2,d,d,d,i%2?b.color:0xffebb2);
+      }
+    }
+    this.upload(this.motion,used);
+    this.dirty=true;
   }
   select(ids:number[]):void {
     const s=new Set(ids);
@@ -715,6 +811,7 @@ export class Battlefield {
     if(this.dead)return;
     if(this.groundDirty){this.ground();this.repaint(now,true);}
     else if(this.animated) this.repaint(now,false);
+    this.sky(now);
     if(this.markAt){
       const p=(now-this.markStart)/650;
       if(p>=1){this.markAt=null;this.marker.count=0;}

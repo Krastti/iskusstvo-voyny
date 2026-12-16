@@ -71,7 +71,7 @@ def run(settings):
         sum(e["data"]["action"] == "trade" and e["ok"] for e in game.log),
         "/".join(str(t.stats["oil"]) for t in game.teams),
         *(sum(e["data"]["action"] == action and e["ok"] for e in game.log)
-          for action in ("exchange", "drone", "transport", "prepare", "activate")),
+          for action in ("exchange", "drone", "transport", "prepare", "activate", "hire")),
         *(sum(e["data"]["action"] == "prepare" and e["data"]["product"] == k and e["ok"]
               for e in game.log) for k in ("basic", "pulse", "sun")),
         len({e["tick"] for e in game.events if "Ядерный заряд: действие завершено" in e["text"]}),
@@ -112,6 +112,7 @@ def main():
             "transport",
             "prepare",
             "activate",
+            "hire",
             "basic",
             "pulse",
             "sun",

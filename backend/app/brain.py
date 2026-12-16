@@ -8,7 +8,7 @@ from collections import Counter
 from dataclasses import dataclass
 
 from .balance import (
-    AIR, BARTER, BUILDINGS, CHARGES, DEPOSITS, LEVELS, OFFERS, POST_RADIUS, PRODUCTS, RESOURCES, UNITS,
+    AIR, BARTER, BUILDINGS, CHARGES, DEPOSITS, HIRE_SECONDS, LEVELS, OFFERS, POST_RADIUS, PRODUCTS, RESOURCES, UNITS,
 )
 from .grid import grid
 
@@ -375,6 +375,10 @@ class Commander:
             goal = "standard"
         elif not stock["silo"]:
             goal = "silo"
+        elif "standard" in techs and "reach1" not in self.upgrades and self.time >= 300:
+            goal = "reach1"
+        elif "reach1" in techs and "reach2" not in self.upgrades and self.time >= 600:
+            goal = "reach2"
         elif "standard" in techs and "disrupt" not in self.upgrades and self.time >= 420:
             goal = "disrupt"
         elif "disrupt" in techs and "nova" not in self.upgrades and self.time >= 830 and self.team["gold"] >= 21:
@@ -390,9 +394,12 @@ class Commander:
         elif "silo" in active:
             silo = active["silo"]
             if silo.get("charge") and not self.truce:
-                candidates = [u for u in self.enemy if u["kind"] in BUILDINGS]
+                def in_circle(u):
+                    return self.geo.square_distance(self.position(silo), self.position(u)) <= self.team["radius"] ** 2
+
+                candidates = [u for u in self.enemy if u["kind"] in BUILDINGS and in_circle(u)]
                 if not candidates and silo["charge"] != "pulse":
-                    candidates = self.rivals
+                    candidates = [u for u in self.rivals if in_circle(u)]
                 if candidates:
                     self.orders.append(self.command("activate", [silo], self.position(candidates[0])))
             elif not silo.get("charge"):
@@ -516,6 +523,11 @@ class Commander:
                     if item in self.upgrades or self.team[k] >= getattr(PRODUCTS[item], k)}
             depot = next((o for o in self.built if o["kind"] == "depot"), None)
             post = self.view["post"]
+            if (post and post.get("room") and self.base and self.time >= HIRE_SECONDS
+                    and places >= PRODUCTS["shooter"].pop and sum(u["kind"] == "shooter" for u in self.friends) < 2
+                    and self.afford("shooter", True)):
+                self.investment(self.command("hire", [self.base]), "гарнизон держит пост, усилю дальнюю поддержку")
+                places -= PRODUCTS["shooter"].pop
             can_trade = (post and post["ours"] and post.get("staffed")
                          and post["ready"] <= self.tick and self.base)
             if can_trade and "carpentry" in self.upgrades:

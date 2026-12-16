@@ -39,7 +39,7 @@ def request(socket, kind, expected, accepted=lambda _: True, **data):
 
 
 def digest(state):
-    assert state["size"] == 256 and state["alliances"] == [0, 1, 0, 1]
+    assert state["size"] == 128 and state["alliances"] == [0, 1, 0, 1]
     # Loading a manual slot creates a new live match, otherwise the public
     # position including map, fog, active orders and teams must be identical.
     payload = {k: v for k, v in state.items() if k != "match"}

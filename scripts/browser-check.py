@@ -178,7 +178,7 @@ def start(page, layout, watch=False):
     page.locator("#battle").wait_for()
     expected = 2 if layout == "duel" else 4
     page.wait_for_function("l => meter.layout === l && meter.tick > 0", arg=layout)
-    assert page.evaluate("meter.size") == (128 if expected == 2 else 256)
+    assert page.evaluate("meter.size") == (80 if expected == 2 else 128)
     assert len(page.evaluate("meter.homes")) == expected
     assert page.evaluate("meter.visible") == (expected if watch else 1)
     assert page.evaluate("meter.alliances") == (
@@ -203,7 +203,7 @@ def verify_water(page):
     size, home, bridge, lake = page.evaluate(
         "[meter.size,meter.home,meter.crossings[3],meter.lake]"
     )
-    assert size == 256 and bridge and lake
+    assert size == 128 and bridge and lake
 
     def visit(x, y, near):
         page.mouse.click(mini["x"] + (x + .5) * mini["width"] / size,
@@ -355,7 +355,7 @@ def verify_finals(page):
 def performance(page, count, duration, speed):
     load(page, f"Патруль {count}")
     x, y = page.evaluate("meter.home")
-    assert page.evaluate("meter.size") == 256
+    assert page.evaluate("meter.size") == 128
     field_click(page, x, y)
     assert "Штаб" in page.locator("#inspect").inner_text()
     page.locator("#speed").select_option(str(speed))

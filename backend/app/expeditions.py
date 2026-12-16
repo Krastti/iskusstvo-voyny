@@ -53,7 +53,11 @@ def fly(game, side, group, action, dest, require):
 def return_home(game, side):
     team = game.teams[side]
     end = game.tick + AIR["travel"] * game.hz
-    team.flight.update(start=game.tick, end=end, returning=True)
+    # Preserve the visual position if a player recalls the group before arrival.
+    trip = team.flight
+    f = (game.tick - trip["start"]) / (trip["end"] - trip["start"])
+    x = min(1, max(0, (f - 0.09) / 0.8))
+    trip.update(start=game.tick, end=end, returning=True, turn=x*x*(3-2*x))
     team.air_ready["transport"] = end + AIR["rest"] * game.hz
 
 
@@ -110,8 +114,8 @@ def announce(game, zone):
             game.notice(s, "Внимание: " + PRODUCTS[zone["kind"]].label + " · отмеченная зона", zone["pos"])
 
 
-def start_zone(game, side, dest, charge):
-    zone = dict(side=side, pos=dest, kind=charge,
+def start_zone(game, side, dest, charge, origin):
+    zone = dict(side=side, pos=dest, kind=charge, origin=origin, start=game.tick,
                 end=game.tick + AREAS[charge]["warning"] * game.hz, audience=[])
     game.effects.append(zone)
     announce(game, zone)

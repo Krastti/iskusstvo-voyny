@@ -14,7 +14,7 @@ from app.storage import Store
 
 
 @pytest.mark.parametrize(
-    ("layout", "size", "sides"), [("duel", 128, 2), ("ffa", 256, 4), ("teams", 256, 4)]
+    ("layout", "size", "sides"), [("duel", 80, 2), ("ffa", 128, 4), ("teams", 128, 4)]
 )
 @pytest.mark.parametrize("seed", [0, 42, 2**31 - 1])
 def test_seed_reproducibility_connectivity_and_equal_distances(layout, size, sides, seed):

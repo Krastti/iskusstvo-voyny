@@ -40,7 +40,22 @@ export function postPanel(s: State, rules: Rules, opened: boolean, playing: bool
     return `<button data-exchange="${k}" ${disabled(why)}><span class="wood">${icon("wood")} ${cost}</span> →
       <span class="${k}">${icon(k)} ${receive} ${k==="ore"?"железа":"золота"}</span>${hint(why)}</button>`;
   }).join("");
-  return summary + `<div class="deals"><span>Удерживайте ${seconds} с · Обмен раз в ${rules.market.wait} с</span>${offers}</div>`;
+  const price = rules.products.shooter;
+  const left = eta(s, rules.market.hire * s.hz);
+  const countdown = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+  const why = !playing || !team ? "Только наблюдение"
+    : left ? "С 15:00 · осталось " + countdown
+    : market.contested ? "В зоне соперник"
+    : !market.ours ? "Займите площадь"
+    : !market.staffed ? "Нужен свой или союзный отряд на посту"
+    : !market.room ? "Освободите центр поста"
+    : team.pop + price.pop > team.cap ? "Постройте жильё"
+    : team.ore < price.ore ? "Не хватает железа: " + (price.ore - team.ore)
+    : team.crystal < price.crystal ? "Не хватает кристаллов: " + (price.crystal - team.crystal) : "";
+  const hire = `<button data-ui="hire" ${disabled(why)}>${icon("shooter")} Нанять стрелка
+    <small>${icon("ore",14)} ${price.ore} · ${icon("crystal",14)} ${price.crystal} · мест: ${price.pop}</small>
+    ${hint(why)}</button>`;
+  return summary + `<div class="deals"><span>Удерживайте ${seconds} с · Обмен раз в ${rules.market.wait} с</span>${offers}${hire}</div>`;
 }
 
 export function alerts(s: State, rules: Rules, playing: boolean) {
@@ -83,8 +98,9 @@ export function facility(s: State, rules: Rules, e: Entity, t: Team, selected: S
     const spec = rules.areas[e.charge];
     const why = s.tick < s.truceUntil ? "Перемирие до 2:00" : "";
     return `<button data-ability="activate" ${disabled(why)}><b>${icon(e.charge)} ${rules.products[e.charge].label} · Указать область</b>
-      <small>Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>`;
+      <small>Дальность: ${t.radius} кл. · Радиус: ${spec.radius} · Предупреждение: ${spec.warning} с · ${spec.pause ? "Остановка на "+spec.pause+" с" : "Урон: "+spec.points}</small>${hint(why)}</button>`;
   }
+  if (e.kind === "silo") return `<small>Дальность: ${t.radius} кл. · Улучшения в исследовательском центре</small>`;
   if (e.kind === "well") return `<p>${icon("oil")} ${rules.products.well.description}</p>`;
   if (e.kind !== "airfield" && e.kind !== "station") return "";
   const trip = t.flight, air = rules.air, survey = e.kind === "station";

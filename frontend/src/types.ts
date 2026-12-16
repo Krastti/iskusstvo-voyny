@@ -1,9 +1,9 @@
 // Wire protocol for /api/ws. Coordinates are integer cell centres, north = y↓0.
 export type Point = [number, number];
 export type Resource = "ore" | "crystal" | "wood" | "gold" | "oil";
-export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy";
+export type Unit = "worker" | "scout" | "guard" | "runner" | "medic" | "heavy" | "shooter";
 export type Building = "hq" | "depot" | "house" | "factory" | "lab" | "academy" | "well" | "airfield" | "station" | "silo";
-export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova";
+export type Upgrade = "fortify" | "tools" | "armor" | "power" | "carts" | "carpentry" | "drilling" | "standard" | "disrupt" | "nova" | "reach1" | "reach2";
 export type Charge = "basic" | "pulse" | "sun";
 export type Product = Unit | Building | Upgrade | Charge;
 export type Kind = Unit | Building | Resource;
@@ -25,6 +25,7 @@ export type Order =
   | "rally"
   | "trade"
   | "exchange"
+  | "hire"
   | "drone"
   | "transport"
   | "recall"
@@ -80,7 +81,7 @@ export interface Rules {
   maxQueue: number;
   maxPop: number;
   barter: Record<"wood" | "gold", [number, Resource, number]>;
-  market: { radius: number; capture: number; wait: number; offers: Record<"ore" | "gold", [number, number]> };
+  market: { hire: number; radius: number; capture: number; wait: number; offers: Record<"ore" | "gold", [number, number]> };
   air: { droneCost: number; flightCost: number; seats: number; pickup: number; reveal: number; survey: number; travel: number; rest: number };
   tech: Partial<Record<Upgrade, Upgrade | null>>;
   charges: Record<Charge, Upgrade>;
@@ -112,8 +113,9 @@ export interface Trip {
   end: number;
 }
 export interface Team {
+  radius: number;
   drone: Trip | null;
-  flight: (Trip & { returning: boolean; passengers: {id:number; kind:Unit}[] }) | null;
+  flight: (Trip & { returning: boolean; turn?: number; passengers: {id:number; kind:Unit}[] }) | null;
   airReady: { drone: number; transport: number };
   name: string;
   ore: number;
@@ -166,9 +168,10 @@ export interface State {
   post: null | {
     pos: number; radius:number; visible: boolean; ours: boolean;
     owner?: number | null; claim?: number | null; held?: number;
-    contested?: boolean; staffed?: boolean; ready?: number;
+    room?: boolean; contested?: boolean; staffed?: boolean; ready?: number;
   };
-  effects: {kind: Charge; pos: number; end: number; radius: number}[];
+  passes: number[];
+  effects: {kind: Charge; origin?: number; start?: number; pos: number; end: number; radius: number}[];
   river: number[];
   lakes: number[];
   bridges: number[];

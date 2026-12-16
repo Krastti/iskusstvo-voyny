@@ -62,10 +62,10 @@ const queues: Record<string, Product[]> = {
   hq: ["worker", "fortify", "carpentry", "carts"],
   factory: ["scout", "guard", "runner", "medic", "heavy"],
   lab: ["armor", "power", "tools"],
-  academy: ["drilling", "standard", "disrupt", "nova"],
+  academy: ["drilling", "standard", "disrupt", "nova", "reach1", "reach2"],
   silo: ["basic", "pulse", "sun"],
 };
-const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova"]);
+const upgrades = new Set<Product>(["fortify", "armor", "tools", "power", "carpentry", "carts", "drilling", "standard", "disrupt", "nova", "reach1", "reach2"]);
 const isUpgrade = (k: Product): k is Upgrade => upgrades.has(k);
 const materials: Resource[] = ["ore", "crystal", "wood", "gold", "oil"];
 const available = (s: State) => materials.slice(0, s.generator >= 3 ? 5 : s.generator >= 2 ? 4 : 2);
@@ -223,6 +223,7 @@ function disarm() {
   order = null;
   build = null;
   scene?.preview(null, null, false);
+  scene?.boundary(null);
 }
 function showMenu() {
   audio.leave();
@@ -451,9 +452,9 @@ function render() {
       ? 'Матч окончен. <button data-ui="result">Показать итог</button>'
       : order === "build" && build
         ? `Размещение: ${label(build)}. ЛКМ подтвердить · Esc отменить`
-        : order === "drone" ? "ЛКМ по карте: временный обзор · Esc отменить"
-        : order === "activate" ? "ЛКМ по видимой области · Esc отменить"
-        : order === "transport" ? "Высадка: зелёная метка на разведанной суше · Esc отменить"
+        : order === "drone" ? "Обзор: ЛКМ или ПКМ по карте · Esc отменить"
+        : order === "activate" ? `ЛКМ или ПКМ по видимой области · Дальность ${s.teams[0]?.radius} кл. · Esc отменить`
+        : order === "transport" ? "Высадка: ЛКМ или ПКМ по зелёной метке · Esc отменить"
         : order
           ? `Укажите цель: ${order === "advance" ? "движение с атакой" : order === "patrol" ? "патруль" : "точка сбора"} · Esc отменить`
           : s.options.mode === "play" && s.eliminated.includes(0)
@@ -520,7 +521,14 @@ function render() {
   if (spectator(s)) return;
   if (o?.kind === "airfield") {
     const nearby = eligible(s, rules, o);
-    for (const id of passengers) if (!nearby.some(u => u.id === id)) passengers.delete(id);
+    for (const id of passengers) if (!nearby.some(u => u.id === id)) {
+      passengers.delete(id);
+      // Do not silently dispatch a different group if somebody walked away.
+      if (order === "transport") {
+        disarm();
+        say("Пассажир отошёл от аэродрома. Проверьте состав рейса.");
+      }
+    }
   }
   const inspectSource = e?.side === -1 && s.fog[cell(e.pos)] === "2";
   const idle = s.teams[0]?.idle.length;
@@ -597,6 +605,36 @@ function bindField() {
     box = E("selection"),
     mini = E<HTMLCanvasElement>("mini");
   let drag: Point | null = null;
+  // Standard RTS right-click and the prompted left-click confirm the same order.
+  // Never silently cancel it or pick a different group of moving passengers.
+  function confirmAbility(pos: Point): boolean {
+    if (order !== "drone" && order !== "transport" && order !== "activate") return false;
+    const source = owned()[0], team = state?.teams[0];
+    if (!source || !state || !team) {
+      disarm();
+      say("Выберите своё здание.");
+      return true;
+    }
+    const fog = state.fog[cell(pos)];
+    if (order === "transport" && !landing(state, pos, passengers.size)) {
+      say(!passengers.size ? "Выберите пассажиров у аэродрома."
+        : fog === "0" ? "Сначала разведайте место высадки."
+        : "Нет места для группы. Выберите свободную сушу.");
+      return true;
+    }
+    if (order === "activate") {
+      const d = Math.hypot(source.pos[0] - pos[0], source.pos[1] - pos[1]);
+      if (d > team.radius || fog !== "2") {
+        say(d > team.radius ? `Вне границы: дальность ${team.radius} кл.` : "Сначала разведайте область.");
+        return true;
+      }
+    }
+    issue(order, [source.id, ...(order === "transport" ? passengers : [])], {at:pos});
+    passengers.clear();
+    disarm();
+    render();
+    return true;
+  }
   let clickAt = 0,
     lastId = 0;
   canvas.addEventListener("pointerdown", (e) => {
@@ -647,14 +685,8 @@ function bindField() {
       own = owned();
     if (order) {
       if (!hit) return;
-      if (order === "drone" || order === "transport" || order === "activate") {
-        if (order === "transport" && !landing(state, hit.pos, passengers.size)) {
-          say("Выберите свободную разведанную сушу и пассажиров у аэродрома.");
-          return;
-        }
-        if (own[0]) issue(order,[own[0].id,...(order === "transport" ? passengers : [])],{at:hit.pos});
-        passengers.clear();
-      } else if (order === "build" && build) {
+      if (confirmAbility(hit.pos)) return;
+      if (order === "build" && build) {
         if (!canBuild(hit.pos)) {
           const terrain = describeCell(hit.pos);
           say(state.fog[cell(hit.pos)]!=="2" ? "Сначала разведайте место стройки."
@@ -750,6 +782,8 @@ function bindField() {
   canvas.addEventListener("contextmenu", (e) => {
     e.preventDefault();
     if (order) {
+      const pick = scene?.pick(e.clientX, e.clientY);
+      if (pick && confirmAbility(pick.pos)) return;
       disarm();
       render();
       return;
@@ -813,9 +847,9 @@ function bindField() {
     },
     { passive: false },
   );
-  const center = (e: PointerEvent) => {
+  const miniCell = (e: MouseEvent): Point => {
     const r = mini.getBoundingClientRect(), size = state?.size ?? 64;
-    scene?.center([
+    return [
       Math.max(
         0,
         Math.min(size - 1, Math.floor(((e.clientX - r.left) / r.width) * size)),
@@ -824,14 +858,19 @@ function bindField() {
         0,
         Math.min(size - 1, Math.floor(((e.clientY - r.top) / r.height) * size)),
       ),
-    ]);
+    ];
   };
+  mini.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    confirmAbility(miniCell(e));
+  });
   mini.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
     mini.setPointerCapture(e.pointerId);
-    center(e);
+    scene?.center(miniCell(e));
   });
   mini.addEventListener("pointermove", (e) => {
-    if (mini.hasPointerCapture(e.pointerId)) center(e);
+    if (mini.hasPointerCapture(e.pointerId)) scene?.center(miniCell(e));
   });
 }
 let edge: Point = [0, 0],
@@ -898,6 +937,15 @@ function drawMini(c: CanvasRenderingContext2D, s: State, battle: Battlefield) {
     c.fillStyle="#30231a"; c.fillRect(-3,-3,6,6);
     c.fillStyle="#fff6ac"; c.fillRect(-2,-2,4,4);
     c.restore();
+  }
+  if (order === "activate" && s.teams[0]) {
+    const site = owned()[0];
+    if (site) {
+      c.beginPath();
+      c.arc((site.pos[0]+.5)*scale, (site.pos[1]+.5)*scale, s.teams[0].radius*scale, 0, Math.PI*2);
+      c.strokeStyle = "#ffde68";
+      c.stroke();
+    }
   }
   for (const e of s.effects) {
     const [x,y]=coord(s,e.pos);
@@ -1048,11 +1096,12 @@ document.addEventListener("click", (e) => {
     development = !development;
     render();
   }
-  if (state && (d.exchange || d.ui === "recall")) {
+  if (state && (d.exchange || d.ui === "recall" || d.ui === "hire")) {
     const home = state.entities.find(u => u.kind === "hq" && u.side === 0);
     if (home) {
       if (d.exchange === "ore" || d.exchange === "gold") issue("exchange",[home.id],{product:d.exchange});
       else if (d.ui === "recall") issue("recall",[home.id]);
+      else if (d.ui === "hire") issue("hire",[home.id]);
     }
   }
   if (d.passenger) {
@@ -1063,6 +1112,7 @@ document.addEventListener("click", (e) => {
   if (d.ability) {
     disarm();
     order = d.ability as Order;
+    if (order === "activate") scene?.boundary(owned()[0]?.pos ?? null);
     render();
   }
   if (d.order) arm(d.order as Order);

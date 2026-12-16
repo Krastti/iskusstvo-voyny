@@ -69,3 +69,40 @@ test("Cacti never chirp; dry gusts follow explored sand and blend with water", (
   assert.ok(atBank.desert < ambienceAt(dunes, [25, 8], 8).desert);
   assert.equal(ambienceAt({ ...dunes, fog: "0".repeat(1024) }, [10,10], 8).desert, 0);
 });
+
+import { airframes, flightMix } from "../src/flights.ts";
+
+test("A single visible load and shot per event, including at ×4", () => {
+  const people = [0,1,2].map(id=>({id,kind:"worker",pos:[0,0],side:0}));
+  const work = {...next, speed:4, entities:people.map((p,i)=>({...p,cargo:{kind:i?"ore":"wood"}}))};
+  work.entities.push({...hit, id:4, kind:"shooter"});
+  assert.deepEqual(cues({...state,entities:people},work),["chop","mine","shot"]);
+  assert.deepEqual(cues(work,{...work,tick:4}),[]);
+  assert.deepEqual(cues({...state,entities:people},{...work,fog:"1100"}),[]);
+});
+
+test("Public animation clock, pause, proximity, restoration and fog-only warnings", () => {
+  const trip={origin:0,pos:30,start:1,end:101};
+  const flying={...state,size:64,fog:"2".repeat(4096),tick:51,
+    teams:[{drone:trip,flight:trip},null], effects:[{kind:"pulse",...trip}]};
+  const original=airframes(flying);
+  assert.equal(original.length,3);
+  assert.deepEqual(airframes(JSON.parse(JSON.stringify(flying))),original);
+  assert.deepEqual(original[0].pos,[30,0]);
+  assert.deepEqual(airframes(flying,101)[0].pos,[0,0]);
+  assert.ok(original[1].height>airframes(flying,101)[1].height);
+  assert.ok(original[2].height>airframes(flying,1)[2].height);
+  const silence={drone:0,rotor:0,sweep:0};
+  assert.deepEqual(flightMix(flying,[60,42],7),silence);
+  assert.ok(flightMix(flying,[30,0],7).drone>.95);
+  assert.ok(flightMix(flying,[15,0],7).rotor>.95);
+  assert.ok(flightMix(flying,[15,0],7).sweep>.7);
+  assert.deepEqual(flightMix({...flying,paused:true},[15,0],7),silence);
+  const redacted={...flying,teams:[{},null],effects:[{kind:"pulse",pos:30,end:101}]};
+  assert.deepEqual(airframes(redacted),[]);
+  assert.deepEqual(flightMix(redacted,[30,0],7),silence);
+  assert.deepEqual(cues({...redacted,tick:1},flying),["survey","takeoff","launch"]);
+  assert.deepEqual(cues(undefined,flying),[]);
+  assert.deepEqual(cues(flying,{...redacted,tick:101,effects:[]}),["return","land","pulse"]);
+  assert.deepEqual(cues(redacted,{...redacted,tick:101,effects:[],fog:"1".repeat(4096)}),[]);
+});
