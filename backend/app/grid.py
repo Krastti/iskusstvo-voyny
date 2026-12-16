@@ -6,7 +6,7 @@ from heapq import heappop, heappush
 
 class Grid:
     def __init__(self, size):
-        if size not in (64, 128, 256):
+        if size not in (64, 80, 128, 256):
             raise ValueError("Неподдерживаемый размер поля")
         self.size = size
         self.count = size * size

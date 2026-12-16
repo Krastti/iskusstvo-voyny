@@ -4,6 +4,8 @@ from .balance import (
     BARTER,
     CHARGES,
     EXCHANGE_SECONDS,
+    HIRE_SECONDS,
+    board_radius,
     OFFERS,
     POST_RADIUS,
     BUILDINGS,
@@ -20,7 +22,7 @@ from .balance import (
     UPGRADES,
 )
 from .model import Command
-from .market import plaza
+from .market import hiring_cell, plaza
 from .expeditions import fly, return_home, start_zone
 from .grid import bit
 
@@ -92,7 +94,7 @@ def execute(game, side: int, cmd: Command):
     dest = game.geo.cell(*cmd.at) if cmd.at else None
     own = game.own(side)
 
-    if action not in ("cancel", "exchange", "recall"):
+    if action not in ("cancel", "exchange", "hire", "recall"):
         require(not any(u.offline > game.tick for u in group), "Здание временно отключено")
     if action in ("drone", "transport", "recall", "prepare", "activate"):
         require(game.board.version >= 3, "Нужен Рубеж с биомами")
@@ -114,16 +116,35 @@ def execute(game, side: int, cmd: Command):
         require(not game.truce, "До 2:00 действует перемирие")
         require(obj.charge in CHARGES, "Сначала подготовьте заряд")
         require(game.eyes[side] & bit(dest), "Сначала разведайте область")
-        start_zone(game, side, dest, obj.charge)
+        radius = board_radius(game.board.size, team.upgrades)
+        require(game.geo.square_distance(obj.pos, dest) <= radius ** 2,
+                f"Вне границы: дальность {radius} кл. Укажите точку ближе или изучите дальность")
+        start_zone(game, side, dest, obj.charge, obj.pos)
         obj.charge = None
         return "Область отмечена"
-    if action == "exchange":
+    if action in ("exchange", "hire"):
         square = plaza(game, side)
-        require(square and product in OFFERS, "Нет такого обмена на посту")
+        require(square, "На этой карте нет торгового поста")
+        if action == "hire":
+            require(game.tick >= HIRE_SECONDS * game.hz, "Стрелок доступен с 15:00")
+            require(not product or product == "shooter", "На посту доступен только стрелок")
+        else:
+            require(product in OFFERS, "Нет такого обмена на посту")
         require(not game.truce, "До 2:00 торговый пост закрыт")
         require(square["ours"], "Сначала займите торговый пост")
         require(square["visible"] and not square["contested"], "Удерживайте пост без соперников")
-        require(square["staffed"], "Для обмена нужен отряд в зоне")
+        require(square["staffed"], "Нужен свой или союзный отряд на посту")
+        if action == "hire":
+            price = PRODUCTS["shooter"]
+            pop, cap = team.capacity(own)
+            require(pop + price.pop <= cap, "Не хватает мест. Постройте жильё")
+            pos = hiring_cell(game)
+            require(pos is not None, "Освободите центр торгового поста")
+            spend(team, price)
+            game.spawn("shooter", side, pos)
+            team.stats["produced"] += 1
+            game.notice(side, "На торговом посту нанят стрелок", pos)
+            return "Стрелок нанят"
         require(game.tick >= square["ready"], "Подождите до следующей сделки")
         cost, count = OFFERS[product]
         require(team.wood >= cost, f"Нужно древесины: {cost}")

@@ -94,6 +94,9 @@ def test_five_successful_loads_per_tree_and_no_sixth_even_on_same_tick(tools):
     g = Game.restore(g.dump())
     tree = g.objects[tree.id]
     assert due == g.tick - 1 + REGROW_SECONDS * g.hz
+    # Keep both workers clear: one may otherwise step onto the fresh stump.
+    for worker in workers:
+        g.objects[worker.id].assign({})
     g.tick = due - 1
     regrow(g)
     assert not tree.hp

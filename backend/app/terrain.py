@@ -31,6 +31,8 @@ class Terrain:
     biomes: str = ""
     post: int | None = None
 
+    passes: tuple[int, ...] = ()
+
     def cactus(self, p):
         return bool(self.biomes) and self.biomes[p] == "s"
 
@@ -46,7 +48,7 @@ class Terrain:
                 nodes=tuple(map(tuple, data["nodes"])),
                 homes=tuple(data["homes"]),
                 gates=tuple(data["gates"]),
-                **{k: tuple(data.get(k, ())) for k in ("river", "lakes", "bridges", "crossings")},
+                **{k: tuple(data.get(k, ())) for k in ("river", "lakes", "bridges", "crossings", "passes")},
             )
         )
 

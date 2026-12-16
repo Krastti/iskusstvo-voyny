@@ -54,7 +54,7 @@ export function updateRecruit(form: HTMLFormElement, watch: boolean) {
   for (const opt of Array.from(map.options)) opt.disabled = four && opt.value !== "frontier";
   if (four) map.value = "frontier";
   form.querySelector("#matchSummary")!.textContent = scenario ? "Контрольный случай сам задаёт карту и профили."
-    : (four ? "256 × 256" : map.value === "frontier" ? "128 × 128" : "64 × 64") + " · " +
+    : (four ? "128 × 128" : map.value === "frontier" ? "80 × 80" : "64 × 64") + " · " +
       (layout.value === "teams" ? "Союзники делятся обзором и побеждают вместе." : layout.value === "ffa" ? "Четыре независимые стороны." : "Две стороны.");
   if(!scenario) form.querySelector("#matchSummary")!.textContent +=
     " Перемирие 2:00." + (map.value==="frontier" ? " Лес, пустыня, нефть и торговый пост." : " Классическая карта: железо и кристаллы.");

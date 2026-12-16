@@ -35,6 +35,12 @@ def control(game):
                 game.notice(player, "Потерян торговый пост", game.board.post)
 
 
+def hiring_cell(game):
+    """The plaza stays walkable. Never overlap a unit, building or resource."""
+    busy = game.blocks | {u.pos for u in game.actors.values()}
+    return next((p for p in (game.board.post, *game.geo.adj[game.board.post]) if p not in busy), None)
+
+
 def plaza(game, side):
     pos = game.board.post
     if pos is None:
@@ -51,4 +57,6 @@ def plaza(game, side):
                     contested=len(present) > 1, staffed=present == {state["owner"]})
     if ours:
         data["ready"] = state["ready"][side]
+        if data.get("staffed"):
+            data["room"] = hiring_cell(game) is not None
     return data

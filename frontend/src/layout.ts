@@ -27,7 +27,7 @@ export const menu = `
 <nav class="menu-actions"><button class="primary" data-ui="new"><b>Новая игра</b>${icon("play",20)}</button><button data-ui="continue"><b>Продолжить</b>${icon("clock",20)}</button><button data-ui="load"><b>Загрузить</b>${icon("load",20)}</button><button data-ui="watch"><b>Наблюдать матч ИИ</b>${icon("scout",20)}</button>
 <div class="utility"><button data-ui="settings">${icon("settings")} Настройки</button><button data-ui="help">${icon("help")} Как играть</button></div></nav></div>
 <footer class="menu-footer"><span id="status"></span><a href="/?diagnostics">Диагностика →</a></footer>
-<aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–256 КЛЕТОК</aside></section>`;
+<aside class="landscape-label"><span>■</span> СЕКТОРЫ 64–128 КЛЕТОК</aside></section>`;
 
 export const game = `
 <section class="game">
@@ -53,7 +53,7 @@ export const game = `
   <details class="events" open><summary class="eyebrow">ЖУРНАЛ</summary><div id="events"></div></details>
 </section>
 <footer class="hud">
-  <section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="Нажмите, чтобы перенести камеру"></canvas></section>
+  <section class="map-panel"><p class="eyebrow">ОБЗОР <span>↑ С</span></p><canvas id="mini" width="128" height="128" aria-label="Мини-карта" title="ЛКМ: камера · ПКМ: подтвердить выбранный вылет или область"></canvas></section>
   <section class="info-panel"><p class="eyebrow">ВЫБРАНО <button data-ui="home" title="Показать штаб">${icon("hq",14)} Штаб</button></p><div id="inspect"></div></section>
   <section class="orders-panel">
     <p class="eyebrow"><span id="ordersLabel">ПРИКАЗЫ</span><button data-ui="help">${icon("help",14)} Управление</button></p>

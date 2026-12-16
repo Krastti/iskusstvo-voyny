@@ -1,4 +1,4 @@
-"""Public v3 contracts: seeded macro-biomes, opening deliveries and oil economy."""
+"""Public biome contracts: seeded macro-biomes, opening deliveries and oil economy."""
 
 from dataclasses import replace
 import json
@@ -18,9 +18,9 @@ from app.simulation import Game
 def test_biomes_have_walkable_oil_and_comparable_delivery_times(layout, seed):
     b = frontier(seed, layout)
     geo = grid(b.size)
-    assert b.version == 3 and b == candidate(seed, b.attempt, layout)
+    assert b.version == 4 and b == candidate(seed, b.attempt, layout)
     assert {"f", "s"} <= {b.biomes[h] for h in b.homes}
-    assert b.biomes.count("s") > geo.count // 3 and b.biomes.count("f") > geo.count // 3
+    assert geo.count / 8 <= b.biomes.count("s") <= geo.count / 5 and b.biomes.count("f") > geo.count // 3
     assert b.biomes != frontier(seed + 1, layout).biomes
     resources = {p: k for k, p, _ in b.nodes}
     blocked = b.walls | set(b.homes) | resources.keys()

@@ -1,5 +1,6 @@
 """Frontier v3. Connected climate bands, dense groves and public landmarks."""
 
+from .highlands import basin, oil_fields
 from .balance import DEPOSITS, HARVEST_SECONDS, PRODUCTS, TREE_YIELDS
 
 
@@ -23,8 +24,8 @@ def climate(geo, rng):
     return cells.decode("ascii")
 
 
-def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings):
-    climate_map = climate(geo, rng)
+def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings, *, water=None):
+    climate_map = climate(geo, rng) if water is None else basin(geo, rng, homes, water)
     # A trading square is open ground, not a blocking building on a bridge.
     crossing = centers[len(centers) // 2]
     choices = [crossing + dx for dx in (-5, 5) if crossing + dx in banks
@@ -69,8 +70,10 @@ def populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings):
         occupied.update(set(geo.around(core, 13)) & padded)
 
     # Reachable surface oil belongs to the desert, never to the starting wallet.
+    if water is not None:
+        oil_fields(geo, rng, homes, climate_map, nodes, padded)
     oil = []
-    for _ in range(geo.count // 2300):
+    for _ in range(geo.count // 2300 if water is None else 0):
         for _ in range(60):
             p = rng.randrange(geo.count)
             if climate_map[p] != "s" or p in padded or any(geo.dist(h, p) < 19 for h in homes):
@@ -94,7 +97,7 @@ def canopy(geo, rng, climate_map, nodes, padded):
     """
     n = geo.size
     offsets = (-n-1, -n, -n+1, -1, 0, 1, n-1, n, n+1)
-    for _ in range(geo.count // 8192):
+    for _ in range(max(1, geo.count // 8192)):
         centers = []
         for _ in range(170):
             p = geo.cell(rng.randrange(12, n-12), rng.randrange(12, n-12))

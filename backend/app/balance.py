@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-VERSION = "local-4"
+VERSION = "local-5"
 SIZE = 64
 LIMIT = 30 * 60
 MAX_POP = 100
@@ -26,6 +26,15 @@ AREAS = {
     "pulse": dict(radius=5, warning=6, points=0, pause=35),
     "sun": dict(radius=7, warning=14, points=580, pause=0),
 }
+# Discrete board limits. Both the HUD and commanders consume the same radius.
+REACH = {80: (20, 30, 40), 128: (32, 48, 64), 256: (64, 96, 128)}
+HIRE_SECONDS = 15 * 60
+
+
+def board_radius(size, upgrades):
+    return REACH.get(size, (0, 0, 0))[2 if "reach2" in upgrades else 1 if "reach1" in upgrades else 0]
+
+
 POST_RADIUS, CAPTURE_SECONDS, EXCHANGE_SECONDS = 3, 8, 30
 # One-way offers, no profitable reverse cycles (even with depot barter).
 OFFERS = {"ore": (14, 18), "gold": (14, 7)}
@@ -37,7 +46,9 @@ UNITS = ("worker", "scout", "guard", "runner", "medic", "heavy")
 BUILDINGS = tuple(SUPPLY)
 UPGRADES = ("fortify", "tools", "armor", "power", "carpentry", "carts")
 JOBS = {"hq": ("worker", "fortify", "carpentry", "carts"), "factory": UNITS[1:], "lab": UPGRADES[1:4]}
-TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt"}
+UNITS += ("shooter",)  # Exclusive to the post, never a factory job.
+TECH = {"drilling": None, "standard": None, "disrupt": "standard", "nova": "disrupt",
+        "reach1": "standard", "reach2": "reach1"}
 JOBS["academy"] = tuple(TECH)
 UPGRADES += tuple(TECH)
 HARVEST_SECONDS, PACK, TOOL_BONUS = 3, 7, 3
@@ -84,7 +95,7 @@ PRODUCTS = {
     "house": Price("Жильё", 35, 0, 20, "+8 мест населения.", 185),
     "factory": Price("Мастерская", 75, 20, 32, "Подготовка пяти видов отрядов.", 430),
     "lab": Price("Лаборатория", 65, 30, 35, "Разблокирует инструменты, защиту и усиление.", 305),
-    "academy": Price("Исследовательский центр", 55, 20, 26, "Изучает скважины и три ступени шахты.", 325),
+    "academy": Price("Исследовательский центр", 55, 20, 26, "Открывает скважины, заряды и два уровня дальности.", 325),
     "well": Price("Скважина", 75, 20, 32, f"Добывает 1 нефть за {WELL_PERIOD} с на любой разрешённой суше.", 260),
     "drilling": Price("Бурение", 40, 15, 24, "Открывает строительство скважины без начального запаса нефти."),
     "station": Price("Станция дронов", 40, 12, 24, "Открывает временный обзор выбранной области.", 205),
@@ -96,6 +107,10 @@ PRODUCTS = {
     "basic": Price("Обычный заряд", 22, 8, 24, "Небольшая отмеченная область.", oil=8),
     "pulse": Price("Импульс", 30, 10, 32, "Временная остановка зданий без потери прочности.", oil=12),
     "sun": Price("Ядерный заряд", 130, 45, 90, "Большая область, заметное предупреждение.", oil=42),
+    "reach1": Price("Дальность I", 50, 20, 30, "Расширяет игровую границу всех ваших шахт на 50% от исходной."),
+    "reach2": Price("Дальность II", 85, 30, 45, "Удваивает исходную дальность всех ваших шахт."),
+    "shooter": Price("Стрелок", 85, 25, 0, "После 15:00 на посту. Дальняя поддержка, мало здоровья.",
+                     47, 2, 0.75, 7, 9, 2.5),
     "worker": Price(
         "Рабочий", 20, 0, 16, "Добыча, стройка и ремонт. Не участвует в столкновениях.", 35, 1, 0.6
     ),
@@ -174,5 +189,5 @@ def rules():
         air=AIR,
         charges=CHARGES,
         areas=AREAS,
-        market=dict(offers=OFFERS, radius=POST_RADIUS, capture=CAPTURE_SECONDS, wait=EXCHANGE_SECONDS),
+        market=dict(hire=HIRE_SECONDS, offers=OFFERS, radius=POST_RADIUS, capture=CAPTURE_SECONDS, wait=EXCHANGE_SECONDS),
     )

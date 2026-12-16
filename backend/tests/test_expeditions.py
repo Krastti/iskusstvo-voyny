@@ -105,7 +105,11 @@ def test_research_dependencies_cancel_and_payment():
 def test_board_time_truce_warnings_and_restore(kind, speed):
     g = sandbox("ffa")
     g.speed = speed
-    silo = g.spawn("silo", 0, g.board.homes[0] - 3)
+    # Keep the enemy HQ inside the board radius but outside this building's sight.
+    h = g.board.homes[1]
+    near = next(p for p in g.geo.around(h, 25)
+                if g.geo.dist(p, h) >= 18 and p not in g.blocks)
+    silo = g.spawn("silo", 0, near)
     g.teams[0].upgrades = list(CHARGES.values())
     g.tick = g.truce_until - (PRODUCTS[kind].seconds + 1) * g.hz
     cmd = dict(action="prepare", ids=[silo.id], product=kind)
@@ -124,7 +128,8 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
     step(g, g.hz)
     assert g.issue(0, "use", action)[0]
     assert not g.issue(0, "again", action)[0]
-    assert public_world(g, 1)["effects"] and not public_world(g, 2)["effects"]
+    warning, = public_world(g, 1)["effects"]
+    assert "origin" not in warning and "start" not in warning and not public_world(g, 2)["effects"]
     g.paused = True
     step(g, g.hz)
     assert g.tick == g.hz * 120
@@ -143,3 +148,34 @@ def test_board_time_truce_warnings_and_restore(kind, speed):
         g = Game.restore(g.dump())
         step(g, g.hz * spec["pause"])
         assert g.issue(1, "resumed", command)[0]
+
+
+@pytest.mark.parametrize("layout,edges", [("duel", (20, 30, 40)), ("teams", (32, 48, 64))])
+def test_board_boundary_and_research(layout, edges):
+    g = sandbox(layout)
+    g.tick = g.truce_until
+    h = g.board.homes[0]
+    silo = g.spawn("silo", 0, h - 2)
+    center = g.spawn("academy", 0, h - 3)
+    tech = dict(action="research", ids=[center.id], product="reach2")
+    assert not g.issue(0, "skip", tech)[0]
+    g.teams[0].upgrades.append("standard")
+    for level, edge in enumerate(edges):
+        if level:
+            item = "reach" + str(level)
+            assert g.issue(0, item, dict(tech, product=item))[0]
+            step(g, PRODUCTS[item].seconds * g.hz)
+        assert public_world(g, 0)["teams"][0]["radius"] == edge
+        silo.charge = "basic"
+        dest = silo.pos + edge
+        g.eyes[0] |= bit(dest) | bit(dest + 1)
+        order = dict(action="activate", ids=[silo.id], at=list(g.geo.point(dest)))
+        outside = dict(order, at=list(g.geo.point(dest + 1)))
+        ok, reason = g.issue(0, f"out{edge}", outside)
+        assert not ok and "границы" in reason and not g.effects and silo.charge == "basic"
+        assert g.issue(0, f"in{edge}", order)[0]
+        area, = public_world(g, 0)["effects"]
+        assert (area["origin"], area["pos"], area["start"]) == (silo.pos, dest, g.tick)
+        assert public_world(Game.restore(g.dump()), 0)["effects"] == [area]
+        step(g, AREAS["basic"]["warning"] * g.hz)
+        assert not g.effects and not silo.charge

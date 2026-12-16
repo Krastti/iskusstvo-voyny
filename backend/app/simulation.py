@@ -348,7 +348,7 @@ class Game:
     def restore(cls, snapshot):
         fields = json.loads(snapshot)
         version = fields.pop("version")
-        if version not in ("local-1", "local-2", "local-3", VERSION):
+        if version not in ("local-1", "local-2", "local-3", "local-4", VERSION):
             raise Refused("Сохранение создано другой версией правил")
         # local-1 predates procedural terrain. Reconstruct only its frozen 64×64 layouts.
         board = Terrain.load(fields.pop("board")) if version != "local-1" else None

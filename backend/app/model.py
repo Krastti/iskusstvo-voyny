@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .balance import (
     AREAS,
+    board_radius,
     RESOURCES,
     INITIAL,
     MAX_POP,
@@ -73,6 +74,7 @@ class Command(Strict):
         "rally",
         "trade",
         "exchange",
+        "hire",
         "drone",
         "transport",
         "recall",
@@ -291,6 +293,7 @@ def public_world(game, side: int | None, *, planning=False):
     for s, team in enumerate(game.teams):
         if side is None or side == s or game.result:
             teams[s] = team.show(game.own(s), game.tick, game.hz)
+            teams[s]["radius"] = board_radius(game.board.size, team.upgrades)
     entities = []
     # Static deposits are often thousands of cells. Players and planners only
     # enumerate discovered nodes. A harvested tree stays in memory under fog.
@@ -339,13 +342,16 @@ def public_world(game, side: int | None, *, planning=False):
         gates=list(game.board.gates),
         crossings=list(game.board.crossings),
         post=plaza(game, side),
-        effects=[dict(kind=e["kind"], pos=e["pos"], end=e["end"], radius=AREAS[e["kind"]]["radius"])
+        effects=[dict(kind=e["kind"], pos=e["pos"], end=e["end"], radius=AREAS[e["kind"]]["radius"],
+                      **({k: e[k] for k in ("origin", "start") if k in e}
+                         if side is None or side == e["side"] else {}))
                  for e in game.effects
                  if side is None or side in e["audience"]],
         biomes="" if planning else game.board.biomes,
         river=[] if planning else list(game.board.river),
         lakes=[] if planning else list(game.board.lakes),
         bridges=list(game.board.bridges),
+        passes=[] if planning else list(game.board.passes),
         truceUntil=game.truce_until,
         regrowSeconds=game.regrow_seconds,
         generator=game.board.version,

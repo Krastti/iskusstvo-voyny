@@ -118,3 +118,54 @@ def test_seen_crossing_reopens_without_rapid_plan_switching():
     assert goal == "Открытый путь" and "свободную переправу" in reason
     g.tick += g.hz
     assert plan(mem)[2] == goal
+
+
+@pytest.mark.parametrize("layout,staff", [("duel", 0), ("ffa", 0), ("teams", 2)])
+def test_hire_exact_opening_alliance_and_replay(layout, staff):
+    g = scenario(layout)
+    garrison(g, staff)
+    capture(g)
+    hire = dict(action="hire", ids=[g.own(0)[0].id])
+    factory = g.spawn("factory", 0, g.board.homes[0] - 3)
+    team = g.teams[0]
+    team.ore, team.crystal = 85, 25
+    g.tick = 15 * 60 * g.hz - 1
+    assert not g.issue(0, "locked", hire)[0]
+    g.tick += 1
+    assert not g.issue(0, "factory", dict(action="train", product="shooter", ids=[factory.id]))[0]
+    assert not g.issue(0, "other", dict(hire, product="guard"))[0]
+    assert (team.ore, team.crystal) == (85, 25)
+    other_wallets = [(t.ore, t.crystal) for t in g.teams[1:]]
+    before = team.capacity(g.own(0))[0]
+    assert g.issue(0, "hire", hire)[0]
+    assert (team.ore, team.crystal) == (0, 0)
+    assert team.capacity(g.own(0))[0] == before + 2
+    assert other_wallets == [(t.ore, t.crystal) for t in g.teams[1:]]
+    g = Game.restore(g.dump())
+    assert not g.issue(0, "hire", hire)[0] and not g.issue(0, "unpaid", hire)[0]
+    actor, = [u for u in g.own(0) if u.kind == "shooter"]
+    assert g.geo.dist(actor.pos, g.board.post) <= 1
+    assert actor.pos not in g.blocks and sum(u.pos == actor.pos for u in g.actors.values()) == 1
+
+
+def test_hire_requires_control_and_a_free_place():
+    g = scenario()
+    g.tick = 15 * 60 * g.hz
+    wallet = g.teams[0]
+    wallet.ore, wallet.crystal = 500, 300
+    order = dict(action="hire", ids=[g.own(0)[0].id])
+    assert not g.issue(0, "neutral", order)[0]
+    unit = garrison(g)
+    capture(g)
+    rival = garrison(g, 1)
+    assert not g.issue(0, "contested", order)[0]
+    rival.pos, unit.pos = (h + 3 for h in reversed(g.board.homes))
+    g.observe()
+    assert not g.issue(0, "left", order)[0]
+    garrison(g)
+    for pos in g.geo.adj[g.board.post]:
+        g.spawn("worker", 0, pos)
+    g.observe()
+    assert not plaza(g, 0)["room"]
+    assert not g.issue(0, "occupied", order)[0]
+    assert (wallet.ore, wallet.crystal) == (500, 300)

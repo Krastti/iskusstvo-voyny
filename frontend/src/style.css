@@ -716,6 +716,8 @@ kbd {
 #post .contest, #post .reason { color: #ffb59b; }
 .deals { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 6px; }
 .deals > span { grid-column: 1 / -1; color: var(--muted); }
+.deals [data-ui="hire"] { grid-column: 1 / -1; border-color: #b7a666; }
+.deals [data-ui="hire"] .reason { color: #ffcf97; }
 .deals small { display: block; font-size: 11px; }
 #alerts { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: grid; gap: 3px; justify-items: center; }
 #alerts button { font-size: 12px; padding: 4px 8px; }

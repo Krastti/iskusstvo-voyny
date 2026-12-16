@@ -1,4 +1,4 @@
-"""Frontier v3: a watershed, independently seeded starts and connected resource seams."""
+"""Frontier v4: a watershed, independently seeded starts and connected resource seams."""
 
 from functools import lru_cache
 from random import Random
@@ -7,8 +7,9 @@ from .balance import DEPOSITS, TREE_YIELDS
 from .biomes import delivery_times, populate
 from .grid import grid
 from .terrain import Terrain
+from .highlands import connected_ridges, connected_sand, ridges, starts
 
-GENERATOR = 3
+GENERATOR = 4
 
 
 def flood(geo, home, blocked):
@@ -77,6 +78,19 @@ def validate(board: Terrain):
             return False
         if not any(k == "oil" for k in resources.values()):
             return False
+        if board.version >= 4:
+            # Filling a pocket after adding groves can otherwise create a lone
+            # cliff disconnected from every crest. Retry the full seed instead.
+            mountains = board.walls.difference(board.lakes, board.river)
+            if not mountains or connected_ridges(geo, mountains) != mountains:
+                return False
+            if not connected_sand(geo, board.biomes) or not board.passes or not set(board.passes) <= reached:
+                return False
+            if any(board.biomes[p] == "s" for p in (*board.river, *board.lakes)):
+                return False
+            if not all(any(resources.get(q) == kind for q in geo.adj[p])
+                       for p, kind in resources.items() if kind in ("ore", "gold", "oil")):
+                return False
         times = [delivery_times(geo, h, blocked, resources) for h in board.homes]
         if any(max(t[k] for t in times) - min(t[k] for t in times) > 3.61 for k in DEPOSITS):
             return False
@@ -93,7 +107,7 @@ def validate(board: Terrain):
 def watershed(geo, homes, rng):
     n = geo.size
     # Row spans overlap even through bends. The river continues *under* bridges.
-    count = 3 if n == 128 else 5
+    count = 3 if len(homes) == 2 else 5
     gates = [((2 * i + 1) * n) // (2 * count) + rng.randint(-7, 7) for i in range(count)]
     river, bridges, banks, centers = set(), set(), set(), []
     x, offset = n // 2, 0
@@ -143,12 +157,12 @@ def watershed(geo, homes, rng):
 
 
 def candidate(seed, attempt, layout, version=GENERATOR):
-    n = 128 if layout == "duel" else 256
+    n = (80 if layout == "duel" else 128) if version >= 4 else (128 if layout == "duel" else 256)
     geo = grid(n)
     salt = {"duel": 0, "ffa": 1, "teams": 2}[layout]
     rng = Random((seed << 16) | (version << 8) | (salt << 6) | attempt)
     # Choose one start independently in each region. No copied quadrant or reflected features.
-    homes = tuple(
+    homes = starts(geo, rng) if version >= 4 else tuple(
         geo.cell(
             rng.randint(18, 30) if n == 128 and i == 0 else
             rng.randint(97, 109) if n == 128 else
@@ -159,18 +173,21 @@ def candidate(seed, attempt, layout, version=GENERATOR):
         for i in range(2 if n == 128 else 4)
     )
     river, lakes, bridges, centers, banks = watershed(geo, homes, rng)
+    passes = set()
     slopes = set()
-    for _ in range(n * n // 330):
+    for _ in range(0 if version >= 4 else n * n // 330):
         center = rng.randrange(geo.count)
         radius = rng.randint(2, 6)
         for p in geo.around(center, radius):
             if geo.dist(p, center) < radius or rng.randrange(3):
                 slopes.add(p)
     openings = {p for h in homes for p in geo.around(h, 13)}
+    if version >= 4:
+        slopes, passes = ridges(geo, rng, openings | banks | lakes | river)
     slopes.difference_update(openings, banks, lakes, river)
     walls = slopes | lakes | (river - bridges)
     nodes = []
-    occupied = walls | banks | set(homes)
+    occupied = walls | banks | set(homes) | passes
 
     def vein(kind, start, dx, dy, sign, length, near=False):
         # A bending, ragged spine. Each new column touches the previous one;
@@ -212,7 +229,7 @@ def candidate(seed, attempt, layout, version=GENERATOR):
                                  hy + dy * distance + dx * sign * offset)
                 if vein(kind, start, dx, dy, sign, length, True):
                     break
-        for kind in DEPOSITS:
+        for kind in (("wood",) if version >= 4 else DEPOSITS):
             for _ in range(30):
                 dx, dy = rng.choice(directions)
                 a, b = rng.randint(14, 21), rng.randint(-10, 10)
@@ -220,16 +237,19 @@ def candidate(seed, attempt, layout, version=GENERATOR):
                 if 0 < x < n - 1 and 0 < y < n - 1:
                     if vein(kind, geo.cell(x, y), dx, dy, 1, rng.randint(3, 6)):
                         break
-    for _ in range(n * n // 265):
-        kind = rng.choice(("wood", "wood", "wood", "ore", "crystal", "gold"))
-        length = rng.randint(4, 9) if kind == "wood" else rng.randint(2, 5)
+    # Fewer but longer secondary seams; don't reduce the density of woodland.
+    seams = ["ore", "crystal", "gold"] * (1 if n == 80 else 2) + ["wood"] * (geo.count // 530)
+    for i in range(len(seams) if version >= 4 else geo.count // 265):
+        kind = seams[i] if version >= 4 else rng.choice(("wood", "wood", "wood", "ore", "crystal", "gold"))
+        length = rng.randint(4, 9) if kind == "wood" else rng.randint(4 if version >= 4 else 2, 5)
         for _ in range(10):
             dx, dy = rng.choice(directions)
             if vein(kind, rng.randrange(geo.count), dx, dy, rng.choice((-1, 1)), length):
                 break
     biomes, post = "", None
     if version >= 3:
-        biomes, post = populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings)
+        biomes, post = populate(geo, rng, homes, centers, banks, walls, nodes, occupied, openings,
+                                 water=river | lakes if version >= 4 else None)
     blocked = walls | set(homes) | {p for _, p, _ in nodes}
     reached = flood(geo, homes[0], blocked)
     walls.update(p for p in range(geo.count) if p not in blocked and p not in reached)
@@ -244,7 +264,7 @@ def candidate(seed, attempt, layout, version=GENERATOR):
     return Terrain(
         frozenset(walls), tuple(nodes), tuple(p // n for p in centers[:2]), homes, n,
         version, attempt, tuple(sorted(river)), tuple(sorted(lakes)), tuple(sorted(bridges)),
-        tuple(centers), biomes, post,
+        tuple(centers), biomes, post, tuple(sorted(passes)),
     )
 
 

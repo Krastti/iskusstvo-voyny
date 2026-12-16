@@ -20,7 +20,7 @@ def magnitude(actor, target, teams):
         strength -= 1
     if actor.kind == "heavy" and target.kind in (*BUILDINGS, "guard"):
         strength += 7
-    if actor.kind == "runner" and target.kind in ("medic", "scout"):
+    if actor.kind == "runner" and target.kind in ("medic", "scout", "shooter"):
         strength += 4
     if actor.kind == "guard" and target.kind == "runner":
         strength += 5

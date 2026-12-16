@@ -52,37 +52,24 @@ def browser(phase, path):
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.add_init_script(check["METERS"].replace("meter.tick = msg.tick;", "window.board = msg; meter.tick = msg.tick;"))
-        page.goto("http://127.0.0.1:8080")
+        page.goto(os.getenv("SITE", "http://127.0.0.1:8080"))
         page.set_default_timeout(10000)
         if phase == "photos":
-            check["start"](page, "duel", True)
+            check["start"](page, "teams", True)
             page.locator("#pause").click()
             page.wait_for_function("meter.paused")
             page.locator(".events summary").click()
             mini = page.locator("#mini").bounding_box()
             path.mkdir(exist_ok=True)
-            for name, x, y in (("forest",19,110), ("desert",101,21), ("trading-post", 62,66)):
-                if name == "trading-post":
-                    page.locator("[data-ui=post]").click()
-                    page.mouse.move(650, 50)
-                    for _ in range(3):
-                        page.mouse.move(600, 340)
-                        page.mouse.wheel(0,-110)
-                        page.wait_for_timeout(80)
-                    page.mouse.move(650, 50)
-                else:
-                    page.mouse.click(mini["x"] + x + .5, mini["y"] + y + .5)
-                if name == "forest":
-                    page.mouse.move(600, 340)
-                    page.mouse.wheel(0, -100)
-                    page.mouse.move(650, 50)
-                if name == "desert":
-                    page.mouse.move(600, 340)
-                    page.mouse.wheel(0, 100)
-                    page.mouse.move(650, 50)
-                page.wait_for_timeout(500)
+            shots = [("ridges", 27, 68), ("desert-ridge", 90, 118),
+                     ("deep-forest",96,43), ("basin",81,106), ("crossing",46,62),
+                     ("northern-pass",100,14), ("desert-base",33,93)]
+            for name, x, y in shots:
+                page.mouse.click(mini["x"]+(x+.5)*mini["width"]/128, mini["y"]+(y+.5)*mini["height"]/128)
+                page.mouse.move(650, 50)
+                page.wait_for_timeout(450)
                 page.screenshot(path=path/f"{name}.jpg", quality=88)
-            print("Forest, cactus grove and post captures, seed 42", flush=True)
+            print("Ridge, desert and forest captures, teams seed 42", flush=True)
         elif phase == "legacy":
             check["load"](page, "Старый Рубеж")
             assert page.evaluate("board.generator===2 && !board.post && !board.biomes && board.teams[0].oil===0")
